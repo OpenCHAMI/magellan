@@ -12,6 +12,7 @@ magellan settings get <node> <category> [item] [property...] [OPTIONS]++
 magellan settings set <node> <category> [<item>] <property> <value> [OPTIONS]++
 magellan settings reset <node> [OPTIONS]
 magellan settings rotate-account <bmc> <account-id> [--new-password-secret-id <id>] [OPTIONS]
+magellan settings recover-rotation <bmc> [OPTIONS]
 
 # DESCRIPTION
 
@@ -73,7 +74,16 @@ used for all commands.
 : *--secrets-backend* (local, bao, or vault).
 : The current credential must be stored under the exact BMC endpoint, including
 : any explicitly specified port. The global *--timeout* bounds each Redfish
-: request and must be positive.
+: request and must be positive. If a request or credential-store write fails,
+: a pending rotation is retained; use *recover-rotation* to determine which
+: password is active and finalize the stored credential.
+
+*recover-rotation* <bmc>
+: Resume a pending rotation. If the proposed password authenticates, finalize
+: the credential-store entry. If only the previous password authenticates,
+: retry the Redfish PATCH, verify the proposed credential, and finalize it. If
+: neither works, keep the pending record for recovery through an independent
+: administrator account.
 
 # FLAGS
 
@@ -123,11 +133,11 @@ to recover the account, and retain the replacement password independently.
 A failed or timed-out Redfish PATCH can have an ambiguous outcome: the BMC may
 have applied the new password even though Magellan received no definitive
 response. The credential store is not updated until verification succeeds. Do
-not retry blindly; use independent administrator access to determine which
-password works and repair the credential store if needed. A failed store write
-may also have succeeded despite the error; verify the stored credential before
-repairing it. Automatic recovery and concurrent-writer protection are not
-implemented.
+not retry rotation blindly; run *recover-rotation*. Use only one rotation
+writer per BMC at a time; separate Magellan processes are not coordinated.
+Daemon support and cross-process locking are not implemented. A failed
+credential-store write may have succeeded despite the error; verify the stored
+credential before repairing it.
 
 *-i, --insecure* _scope_
 :	Skip TLS certificate verification, for the given scope: *none* (verify
@@ -211,6 +221,11 @@ updating the current credential in OpenBao:
 ```
 MAGELLAN_NEW_PASSWORD="$new_bmc_password" magellan --secrets-backend bao \
 	settings rotate-account 172.24.0.3 2
+```
+
+Resume an interrupted rotation:
+```
+magellan --secrets-backend bao settings recover-rotation 172.24.0.3
 ```
 
 Use inventory lookup for a node identifier:
