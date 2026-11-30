@@ -517,9 +517,11 @@ Details:
 With OpenBao configured and credentials already stored under `https://<bmc-host>:443`, run the following against a real BMC (replace `<bmc-host>` with its address). Both commands should authenticate with the same stored credentials; the first uses HTTPS's default port. This is a read-only check and does not change BMC settings.
 
 ```console
-SECRETS_BACKEND=bao magellan settings get <bmc-host> Systems
-SECRETS_BACKEND=bao magellan settings get <bmc-host>:443 Systems
+SECRETS_BACKEND=bao magellan settings get <bmc-host> ComputerSystem
+SECRETS_BACKEND=bao magellan settings get <bmc-host>:443 ComputerSystem
 ```
+
+To discover system IDs, run `SECRETS_BACKEND=bao magellan settings list <bmc-host> ComputerSystem`.
 
 The same equivalence applies to HTTP's port 80. Explicit non-default ports are never substituted. If both default-port forms have their own stored credentials, the exact ID takes precedence. This fallback applies to BMC credential lookup, not to `secrets retrieve` or `secrets remove`, which address exact stored IDs.
 

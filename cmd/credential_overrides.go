@@ -15,7 +15,11 @@ type credentialOverrides struct {
 }
 
 func (s credentialOverrides) GetSecretByID(id string) (string, error) {
-	creds, err := bmc.GetBMCCredentials(s.SecretStore, id)
+	value, err := s.SecretStore.GetSecretByID(id)
+	if err != nil {
+		return "", err
+	}
+	creds, err := bmc.DecodeBMCCredentials(value)
 	if err != nil {
 		return "", err
 	}

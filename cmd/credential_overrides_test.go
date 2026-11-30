@@ -40,6 +40,50 @@ func TestCredentialOverridesPreserveFallbackAndErrors(t *testing.T) {
 	require.Equal(t, "password", creds.Password)
 }
 
+type recordingCredentials struct {
+	secrets.SecretStore
+	values map[string]string
+	reads  []string
+}
+
+func (s *recordingCredentials) GetSecretByID(id string) (string, error) {
+	s.reads = append(s.reads, id)
+	if value, ok := s.values[id]; ok {
+		return value, nil
+	}
+	return "", fmt.Errorf("missing credential")
+}
+
+func TestCredentialOverridesDefaultPortFallback(t *testing.T) {
+	const exact = "https://bmc.example"
+	const alias = exact + ":443"
+	for _, tc := range []struct {
+		name, user, password, wantUser, wantPassword string
+	}{
+		{"no overrides", "", "", "stored-user", "stored-password"},
+		{"username only", "override-user", "", "override-user", "stored-password"},
+		{"password only", "", "override-password", "stored-user", "override-password"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &recordingCredentials{values: map[string]string{
+				exact: "{",
+				alias: `{"username":"stored-user","password":"stored-password"}`,
+			}}
+			wrapped := credentialOverrides{store, tc.user, tc.password}
+			_, err := bmc.GetBMCCredentials(wrapped, exact)
+			require.ErrorContains(t, err, "unmarshal")
+			require.Equal(t, []string{exact}, store.reads)
+
+			delete(store.values, exact)
+			store.reads = nil
+			creds, err := bmc.GetBMCCredentials(wrapped, exact)
+			require.NoError(t, err)
+			require.Equal(t, bmc.BMCCredentials{Username: tc.wantUser, Password: tc.wantPassword}, creds)
+			require.Equal(t, []string{exact, alias}, store.reads)
+		})
+	}
+}
+
 func TestCredentialOverrides(t *testing.T) {
 	for _, tc := range []struct{ user, password, wantUser, wantPassword string }{
 		{"override", "", "override", "stored-password"},
