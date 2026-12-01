@@ -76,7 +76,7 @@ See 'magellan-collect(1)' for more details. See 'magellan(1)' for a list of
 available environment variables.
 
 	`,
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		// get probe states stored in db from scan
 		var (
 			scannedResults []magellan.RemoteAsset
@@ -149,7 +149,7 @@ available environment variables.
 			// with --username or --password if either are passed.
 			log.Debug().Msgf("one or both of --username and --password NOT passed, attempting to obtain missing credentials from secret store at %s", secretsFile)
 			if store, err = openSecretStore(secretsFile); err != nil {
-				log.Error().Err(err).Msg("failed to open local secrets store")
+				return fmt.Errorf("failed to open credential store: %w", err)
 			}
 
 			// Temporarily override username/password of each BMC if one of those
@@ -193,6 +193,7 @@ available environment variables.
 			}
 			fmt.Println(string(output))
 		}
+		return nil
 	},
 }
 

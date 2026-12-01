@@ -76,7 +76,7 @@ Supported identifier types (auto-detected):
 
 For IP addresses, magellan connects directly without requiring a pre-collected inventory.
 For other identifiers, an inventory file from 'magellan collect' is required.`,
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 
 		// Validate: exactly one node identifier
@@ -107,7 +107,10 @@ For other identifiers, an inventory file from 'magellan collect' is required.`,
 			log.Fatal().Msg("--wait requires --operation, not a raw --reset-type")
 		}
 		// Setup credentials (from flags or secrets file)
-		store := setupCredentialStore()
+		store, err := setupCredentialStore()
+		if err != nil {
+			return fmt.Errorf("failed to open credential store: %w", err)
+		}
 
 		// Detect identifier type
 		identifierType := bmc.DetectIdentifierType(identifier)
@@ -119,7 +122,7 @@ For other identifiers, an inventory file from 'magellan collect' is required.`,
 			if err != nil {
 				log.Fatal().Err(err).Msg("direct IP connection failed")
 			}
-			return
+			return nil
 		}
 
 		// PATH 2: Inventory-based lookup (for UUID, Serial, MAC, XName)
@@ -150,12 +153,13 @@ For other identifiers, an inventory file from 'magellan collect' is required.`,
 		if err != nil {
 			log.Fatal().Err(err).Msgf("power action failed for node %s", identifier)
 		}
+		return nil
 	},
 }
 
 // setupCredentialStore creates and configures the credential store from CLI flags or secrets file.
 // It handles username/password overrides and returns a configured SecretStore.
-func setupCredentialStore() secrets.SecretStore {
+func setupCredentialStore() (secrets.SecretStore, error) {
 	var store secrets.SecretStore
 	var err error
 
@@ -165,7 +169,7 @@ func setupCredentialStore() secrets.SecretStore {
 	} else {
 		log.Debug().Msgf("loading credentials from secret store at %s", secretsFile)
 		if store, err = openSecretStore(secretsFile); err != nil {
-			log.Error().Err(err).Msg("failed to open local secrets store")
+			return nil, err
 		}
 
 		// Override username/password if either flag is set
@@ -178,7 +182,7 @@ func setupCredentialStore() secrets.SecretStore {
 		store = credentialOverrides{store, username, password}
 	}
 
-	return store
+	return store, nil
 }
 
 // loadInventory reads and parses the node inventory from the configured file or default location.
