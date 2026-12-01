@@ -1,14 +1,12 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/rs/zerolog/log"
 
 	"github.com/openchami/magellan/internal/format"
 	urlx "github.com/openchami/magellan/internal/url"
-	"github.com/openchami/magellan/pkg/bmc"
 	"github.com/openchami/magellan/pkg/crawler"
 	"github.com/openchami/magellan/pkg/models"
 	"github.com/openchami/magellan/pkg/secrets"
@@ -70,58 +68,11 @@ available environment variables.`,
 			// with --username or --password if either are passed.
 			log.Debug().Str("uri", uri).Msgf("one or both of --username and --password NOT passed, attempting to obtain missing credentials from secret store at %s", secretsFile)
 			if store, err = openSecretStore(secretsFile); err != nil {
-				log.Error().Str("uri", uri).Err(err).Msg("failed to open local secrets store")
+				log.Error().Str("uri", uri).Err(err).Msg("failed to open credential store")
 				return
 			}
 
-			// Either none of the flags were passed or only one of them were; get
-			// credentials from secrets store to fill in the gaps.
-			//
-			// Attempt to get URI-specific credentials.
-			var nodeCreds secrets.StaticStore
-			if uriCreds, err := store.GetSecretByID(uri); err != nil {
-				// Specific credentials for URI not found, fetch default.
-				log.Warn().Str("uri", uri).Msg("specific credentials not found, falling back to default")
-				defaultSecret, err := store.GetSecretByID(secrets.DEFAULT_KEY)
-				if err != nil {
-					// We've exhausted all options, the credentials will be blank unless
-					// overridden by a CLI flag.
-					log.Warn().Str("uri", uri).Err(err).Msg("no default credentials were set, they will be blank unless overridden by CLI flags")
-				} else {
-					// Default credentials found, use them.
-					var creds bmc.BMCCredentials
-					if err = json.Unmarshal([]byte(defaultSecret), &creds); err != nil {
-						log.Warn().Str("uri", uri).Err(err).Msg("failed to unmarshal default secrets store credentials")
-					} else {
-						log.Info().Str("uri", uri).Msg("default credentials found, using")
-						nodeCreds.Username = creds.Username
-						nodeCreds.Password = creds.Password
-					}
-				}
-			} else {
-				// Specific URI credentials found, use them.
-				var creds bmc.BMCCredentials
-				if err = json.Unmarshal([]byte(uriCreds), &creds); err != nil {
-					log.Warn().Str("uri", uri).Err(err).Msg("failed to unmarshal uri credentials")
-				} else {
-					nodeCreds.Username = creds.Username
-					nodeCreds.Password = creds.Password
-					log.Info().Str("uri", uri).Msg("specific credentials found, using")
-				}
-			}
-
-			// If either of the flags were passed, override the fetched
-			// credentials with them.
-			if username != "" {
-				log.Info().Str("uri", uri).Msg("--username was set, overriding username for this BMC")
-				nodeCreds.Username = username
-			}
-			if password != "" {
-				log.Info().Str("uri", uri).Msg("--password was set, overriding password for this BMC")
-				nodeCreds.Password = password
-			}
-
-			store = &nodeCreds
+			store = credentialOverrides{store, username, password}
 		}
 
 		var (
