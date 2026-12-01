@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -40,6 +41,24 @@ func clearBaoEnv(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestNewStoreBaoFailuresReturnNilStore(t *testing.T) {
+	for _, backend := range []Backend{BackendBao, BackendVault} {
+		t.Run(string(backend), func(t *testing.T) {
+			clearBaoEnv(t)
+			store, err := NewStore(StoreConfig{Backend: backend})
+			require.Error(t, err)
+			require.True(t, store == nil, "factory must return a nil interface on auth failure")
+
+			store, err = NewStore(StoreConfig{
+				Backend: backend,
+				CACert:  filepath.Join(t.TempDir(), "missing.pem"),
+			})
+			require.ErrorContains(t, err, "failed to configure TLS")
+			require.True(t, store == nil, "factory must return a nil interface on TLS failure")
+		})
 	}
 }
 

@@ -103,7 +103,11 @@ func NewStore(cfg StoreConfig) (SecretStore, error) {
 	case BackendLocal, "":
 		return OpenStore(cfg.LocalFile)
 	case BackendBao, BackendVault:
-		return NewBaoSecretStore(cfg)
+		store, err := NewBaoSecretStore(cfg)
+		if err != nil {
+			return nil, err
+		}
+		return store, nil
 	default:
 		return nil, fmt.Errorf("unknown secrets backend %q (valid: local, bao, vault)", cfg.Backend)
 	}
