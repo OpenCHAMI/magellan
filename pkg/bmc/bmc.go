@@ -2,9 +2,13 @@ package bmc
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
+	"strings"
 
 	"github.com/openchami/magellan/internal/format"
 	"github.com/openchami/magellan/pkg/models"
@@ -17,6 +21,21 @@ type BMCCredentials struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
 }
+
+type credentialDecodeError struct{ error }
+
+func (e credentialDecodeError) Unwrap() error { return e.error }
+
+// DecodeBMCCredentials decodes a stored credential value. It distinguishes
+// invalid credential data from a failed store lookup.
+func DecodeBMCCredentials(value string) (BMCCredentials, error) {
+	var creds BMCCredentials
+	if err := json.Unmarshal([]byte(value), &creds); err != nil {
+		return creds, credentialDecodeError{fmt.Errorf("failed to unmarshal: %w", err)}
+	}
+	return creds, nil
+}
+
 type InventoryNode struct {
 	ClusterID    string   `yaml:"cluster_id"`
 	BmcIP        string   `yaml:"bmc_ip"`
@@ -35,8 +54,8 @@ func GetBMCCredentialsDefault(store secrets.SecretStore) (BMCCredentials, error)
 		return creds, fmt.Errorf("get default BMC credentials from secret store: %w", err)
 	} else {
 		// Default URI credentials found, use them.
-		if err = json.Unmarshal([]byte(strCreds), &creds); err != nil {
-			return creds, fmt.Errorf("get default BMC credentials from secret store: failed to unmarshal: %w", err)
+		if creds, err = DecodeBMCCredentials(strCreds); err != nil {
+			return creds, fmt.Errorf("get default BMC credentials from secret store: %w", err)
 		}
 		return creds, nil
 	}
@@ -47,16 +66,53 @@ func GetBMCCredentials(store secrets.SecretStore, id string) (BMCCredentials, er
 	if store == nil {
 		return creds, fmt.Errorf("invalid secrets store")
 	}
-	if strCreds, err := store.GetSecretByID(id); err != nil {
-		return creds, fmt.Errorf("get BMC credentials from secret store: %w", err)
-	} else {
-		// Specific URI credentials found, use them.
-		if err = json.Unmarshal([]byte(strCreds), &creds); err != nil {
-			return creds, fmt.Errorf("get BMC credentials from secret store: failed to unmarshal: %w", err)
+	strCreds, err := store.GetSecretByID(id)
+	// A credential override wrapper can decode the exact entry before returning
+	// it. Invalid data is not a lookup failure and must not trigger an alias.
+	var decodeErr credentialDecodeError
+	if err != nil && !errors.As(err, &decodeErr) {
+		if alternate := defaultPortCredentialID(id); alternate != "" {
+			strCreds, err = store.GetSecretByID(alternate)
 		}
+	}
+	if err != nil {
+		return creds, fmt.Errorf("get BMC credentials from secret store: %w", err)
+	}
+	if creds, err = DecodeBMCCredentials(strCreds); err != nil {
+		return creds, fmt.Errorf("get BMC credentials from secret store: %w", err)
 	}
 
 	return creds, nil
+}
+
+// defaultPortCredentialID returns the equivalent HTTP(S) secret ID with the
+// default port added or removed. It never aliases non-default ports or schemes.
+func defaultPortCredentialID(id string) string {
+	u, err := url.Parse(id)
+	if err != nil || u.Hostname() == "" || u.User != nil {
+		return ""
+	}
+	var port string
+	switch u.Scheme {
+	case "https":
+		port = "443"
+	case "http":
+		port = "80"
+	default:
+		return ""
+	}
+	switch u.Port() {
+	case "":
+		u.Host = net.JoinHostPort(u.Hostname(), port)
+	case port:
+		u.Host = u.Hostname()
+		if strings.Contains(u.Host, ":") {
+			u.Host = "[" + u.Host + "]"
+		}
+	default:
+		return ""
+	}
+	return u.String()
 }
 
 func GetBMCCredentialsOrDefault(store secrets.SecretStore, id string) BMCCredentials {
