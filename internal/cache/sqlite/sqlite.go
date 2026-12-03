@@ -54,7 +54,11 @@ func hasServiceTypeColumn(db *sqlx.DB) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer rows.Close()
+	defer func() {
+		if err := rows.Close(); err != nil {
+			log.Warn().Err(err).Msg("could not close scanned assets schema rows")
+		}
+	}()
 	for rows.Next() {
 		var cid, notNull, primaryKey int
 		var name, columnType string

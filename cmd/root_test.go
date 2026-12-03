@@ -232,7 +232,7 @@ func TestSecretsBackendFromEnvironment(t *testing.T) {
 	secretsBackend = secrets.BackendLocal
 	t.Setenv("SECRETS_BACKEND", "bao")
 
-	InitializeConfig()
+	require.ErrorContains(t, InitializeConfig(), "failed to load Magellan config")
 	require.Equal(t, secrets.BackendBao, secretsBackend)
 }
 
@@ -242,7 +242,7 @@ func TestInvalidSecretsBackendFromEnvironment(t *testing.T) {
 	secretsBackend = secrets.BackendLocal
 	t.Setenv("SECRETS_BACKEND", "consul")
 
-	InitializeConfig()
+	require.ErrorContains(t, InitializeConfig(), "failed to load Magellan config")
 	require.Equal(t, secrets.BackendLocal, secretsBackend)
 	require.NotEmpty(t, configDiagnostics)
 	d := configDiagnostics[len(configDiagnostics)-1]
