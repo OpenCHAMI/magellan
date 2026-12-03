@@ -44,12 +44,14 @@ func (m *Manager) ConnectContext(ctx context.Context, cfg ConnConfig) (*gofish.A
 		return nil, err
 	}
 
+	transport := http.DefaultTransport.(*http.Transport).Clone()
 	clientConfig := gofish.ClientConfig{
-		Endpoint:  cfg.URI,
-		Username:  creds.Username,
-		Password:  creds.Password,
-		Insecure:  cfg.Insecure,
-		BasicAuth: true,
+		Endpoint:   cfg.URI,
+		Username:   creds.Username,
+		Password:   creds.Password,
+		Insecure:   cfg.Insecure,
+		BasicAuth:  true,
+		HTTPClient: &http.Client{Transport: transport},
 	}
 	if cfg.CACertPath != "" {
 		caCert, readErr := os.ReadFile(cfg.CACertPath)
@@ -63,12 +65,10 @@ func (m *Manager) ConnectContext(ctx context.Context, cfg ConnConfig) (*gofish.A
 		if ok := certPool.AppendCertsFromPEM(caCert); !ok {
 			return nil, fmt.Errorf("failed to parse CA certificate %q", cfg.CACertPath)
 		}
-		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.TLSClientConfig = &tls.Config{
 			MinVersion: tls.VersionTLS12,
 			RootCAs:    certPool,
 		}
-		clientConfig.HTTPClient = &http.Client{Transport: transport}
 	}
 
 	api, err := gofish.ConnectContext(ctx, clientConfig)
