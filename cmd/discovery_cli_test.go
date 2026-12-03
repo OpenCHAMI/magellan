@@ -47,24 +47,31 @@ func TestDiscoveryCLI(t *testing.T) {
 
 	bmc := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
+		var response string
 		switch request.URL.Path {
 		case "/redfish/v1/", "/redfish/v1":
-			fmt.Fprint(writer, test.RESPONSE_ServiceRoot)
+			response = test.RESPONSE_ServiceRoot
 		case "/redfish/v1/Chassis", "/redfish/v1/Managers":
-			fmt.Fprint(writer, `{"Members":[],"Members@odata.count":0}`)
+			response = `{"Members":[],"Members@odata.count":0}`
 		case "/redfish/v1/Systems":
-			fmt.Fprint(writer, test.RESPONSE_Systems)
+			response = test.RESPONSE_Systems
 		case "/redfish/v1/Systems/Node0":
-			fmt.Fprint(writer, test.RESPONSE_System_Node0)
+			response = test.RESPONSE_System_Node0
 		default:
 			http.NotFound(writer, request)
+			return
+		}
+		if _, err := fmt.Fprint(writer, response); err != nil {
+			t.Errorf("write BMC response: %v", err)
 		}
 	}))
 	defer bmc.Close()
 	var pduUnexpected atomic.Int32
 	pdu := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path == "/jaws/monitor/outlets" {
-			fmt.Fprint(writer, `{}`)
+			if _, err := fmt.Fprint(writer, `{}`); err != nil {
+				t.Errorf("write PDU response: %v", err)
+			}
 			return
 		}
 		if request.URL.Path != "/redfish/v1/" {
