@@ -41,24 +41,24 @@ func RotateStoredAccount(endpoint, accountID, newPassword string, store secrets.
 		return err
 	}
 	if err := UpdateAccount(client, accountID, string(payload)); err != nil {
-		return fmt.Errorf("Redfish password PATCH returned an error; the BMC may still have applied the change, and the credential store is unchanged. Do not retry blindly: use independent administrator access to determine which password works, then repair the credential store if needed: %w", err)
+		return fmt.Errorf("redfish password PATCH returned an error; the BMC may still have applied the change, and the credential store is unchanged. Do not retry blindly: use independent administrator access to determine which password works, then repair the credential store if needed: %w", err)
 	}
 	updated := BMCCredentials{Username: creds.Username, Password: newPassword}
 	verification, err := ConnectWithCredentials(endpoint, secrets.NewStaticStore(updated.Username, updated.Password), insecure, caCert)
 	if err != nil {
-		return fmt.Errorf("BMC may have changed; new credential connection failed, store unchanged: %w", err)
+		return fmt.Errorf("bmc may have changed; new credential connection failed, store unchanged: %w", err)
 	}
 	defer verification.Logout()
 	verified, err := ResolveCategoryItem(verification, "Accounts", accountID)
 	if err != nil || asMap(verified)["UserName"] != updated.Username {
-		return fmt.Errorf("BMC may have changed; authenticated account verification failed, store unchanged")
+		return fmt.Errorf("bmc may have changed; authenticated account verification failed, store unchanged")
 	}
 	value, err := json.Marshal(updated)
 	if err != nil {
 		return err
 	}
 	if err := store.StoreSecretByID(endpoint, string(value)); err != nil {
-		return fmt.Errorf("BMC password changed but credential-store write failed; use the retained replacement password to repair the credential entry: %w", err)
+		return fmt.Errorf("bmc password changed but credential-store write failed; use the retained replacement password to repair the credential entry: %w", err)
 	}
 	return nil
 }
