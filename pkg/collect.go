@@ -190,7 +190,7 @@ func CollectInventory(assets *[]RemoteAsset, params *CollectParams) ([]map[strin
 	// Queue each active host once. Results are collected concurrently below.
 	queued := make(map[string]struct{}, len(*assets))
 	for _, ps := range *assets {
-		if !ps.State {
+		if !ps.State || ps.ServiceType == PDU {
 			continue
 		}
 		if _, ok := queued[ps.Host]; ok {

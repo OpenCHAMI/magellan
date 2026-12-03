@@ -24,6 +24,7 @@ func CreateScannedAssetIfNotExists(path string) (*sqlx.DB, error) {
 		protocol 	TEXT,
 		state 		INTEGER,
 		timestamp 	TIMESTAMP,
+		service_type TEXT NOT NULL DEFAULT '',
 		PRIMARY KEY (host, port)
 	);
 	`, TABLE_NAME)
@@ -37,7 +38,35 @@ func CreateScannedAssetIfNotExists(path string) (*sqlx.DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("failed to create scanned assets cache: %v", err)
 	}
+	hasServiceType, err := hasServiceTypeColumn(db)
+	if err == nil && !hasServiceType {
+		_, err = db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN service_type TEXT NOT NULL DEFAULT ''", TABLE_NAME))
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("failed to upgrade scanned assets cache: %w", err)
+	}
 	return db, nil
+}
+
+func hasServiceTypeColumn(db *sqlx.DB) (bool, error) {
+	rows, err := db.Queryx(fmt.Sprintf("PRAGMA table_info(%s)", TABLE_NAME))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, columnType string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+			return false, err
+		}
+		if name == "service_type" {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func InsertScannedAssets(path string, assets ...magellan.RemoteAsset) error {
@@ -62,8 +91,8 @@ func InsertScannedAssets(path string, assets ...magellan.RemoteAsset) error {
 		return fmt.Errorf("failed to begin transaction: %v", err)
 	}
 	for _, state := range assets {
-		sql := fmt.Sprintf(`INSERT OR REPLACE INTO %s (host, port, protocol, state, timestamp)
-		VALUES (:host, :port, :protocol, :state, :timestamp);`, TABLE_NAME)
+		sql := fmt.Sprintf(`INSERT OR REPLACE INTO %s (host, port, protocol, state, timestamp, service_type)
+		VALUES (:host, :port, :protocol, :state, :timestamp, :service_type);`, TABLE_NAME)
 		_, err := tx.NamedExec(sql, &state)
 		if err != nil {
 			_ = tx.Rollback()
@@ -129,7 +158,15 @@ func GetScannedAssets(path string) ([]magellan.RemoteAsset, error) {
 	}()
 
 	results := []magellan.RemoteAsset{}
-	err = db.Select(&results, fmt.Sprintf("SELECT * FROM %s ORDER BY host ASC, port ASC;", TABLE_NAME))
+	hasServiceType, err := hasServiceTypeColumn(db)
+	if err != nil {
+		return nil, fmt.Errorf("failed to inspect scanned assets cache: %w", err)
+	}
+	serviceType := "service_type"
+	if !hasServiceType {
+		serviceType = "'' AS service_type"
+	}
+	err = db.Select(&results, fmt.Sprintf("SELECT host, port, protocol, state, timestamp, %s FROM %s ORDER BY host ASC, port ASC;", serviceType, TABLE_NAME))
 	if err != nil {
 		return nil, fmt.Errorf("failed to retrieve assets: %v", err)
 	}
