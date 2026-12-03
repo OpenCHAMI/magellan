@@ -203,7 +203,7 @@ func TestRotateStoredAccountReportsStoreFailureAfterBMCChange(t *testing.T) {
 	store.writeErr = errors.New("injected store failure")
 
 	err := RotateStoredAccount(server.URL, "2", "new-password", store, false, "")
-	require.ErrorContains(t, err, "BMC password changed but credential-store write failed")
+	require.ErrorContains(t, err, "bmc password changed but credential-store write failed")
 	require.Equal(t, "new-password", fixture.password)
 	require.JSONEq(t, `{"username":"test_user","password":"old-password"}`, store.value(server.URL))
 }
