@@ -34,6 +34,13 @@ func TestCollectInventorySkipsInactiveAssets(t *testing.T) {
 	require.Empty(t, got)
 }
 
+func TestCollectInventorySkipsKnownPDUs(t *testing.T) {
+	assets := []RemoteAsset{{Host: "https://127.0.0.1", Port: 1, State: true, ServiceType: PDU}}
+	got, err := CollectInventory(&assets, &CollectParams{Concurrency: 1, OutputFormat: format.FORMAT_JSON})
+	require.NoError(t, err)
+	require.Empty(t, got)
+}
+
 func TestFindMACAddressWithIPRejectsNilTarget(t *testing.T) {
 	// a nil target can never equal an interface address; the lookup must
 	// fail before connecting to the BMC (hostname scan targets only reach

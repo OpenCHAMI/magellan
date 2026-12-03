@@ -38,7 +38,8 @@ var CollectCmd = &cobra.Command{
   magellan collect -o nodes.yaml
 
   # Take the output of 'scan' and input directly into 'collect'
-  magellan scan --subnet 172.18.0.0/24 --port 5000 -l info -i -F json | magellan collect -f json --show-output -i
+	set -o pipefail
+	magellan scan --subnet 172.18.0.0/24 --port 5000 -l info -i -F json | magellan collect --cache= -f json --show-output -i
 
   # Similar to above, but with intermediate step to allow editting 'scan' output using YAML
   magellan scan --subnet 172.18.0.0/24 --port 5000 -l info -i -F yaml > asset.yaml
@@ -48,7 +49,8 @@ var CollectCmd = &cobra.Command{
   magellan collect -F json -i --show-output | magellan send https://demo.openchami.cluster:8443/hsm/v2
   
   # Complete flow combined as a single line (data format must match all commands)
-  magellan scan --subnet 172.18.0.0/24 --port 5000 -l info -i -F json | magellan collect -f json -F json --show-output -i | magellan send -f json https://demo.openchami.cluster:8443/hsm/v2
+	set -o pipefail
+	magellan scan --subnet 172.18.0.0/24 --port 5000 -l info -i -F json | magellan collect --cache= -f json -F json --show-output -i | magellan send -f json https://demo.openchami.cluster:8443/hsm/v2
 
   # Run 'collect' using environment variables
   SHOW_OUTPUT=true LOG_LEVEL=debug magellan collect -i -d@assets.json

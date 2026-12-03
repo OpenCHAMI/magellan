@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/csv"
 	"fmt"
 	"net"
 	"net/url"
@@ -20,14 +21,69 @@ import (
 )
 
 var (
-	scheme           string
+	scheme           scanScheme  = "https"
+	scanProtocol     scanNetwork = magellan.ProtocolTCP
 	subnets          []string
 	subnetMask       net.IPMask
-	include          []string
+	include          = scanAssetTypes{values: []string{string(magellan.BMC)}}
 	disableProbing   bool
 	disableCache     bool
 	scanOutputFormat format.DataFormat
 )
+
+type scanScheme string
+
+func (value scanScheme) String() string { return string(value) }
+func (value scanScheme) Type() string   { return "scanScheme" }
+func (value *scanScheme) Set(input string) error {
+	switch input {
+	case "http", "https":
+		*value = scanScheme(input)
+		return nil
+	default:
+		return fmt.Errorf("must be http or https")
+	}
+}
+
+type scanNetwork string
+
+func (value scanNetwork) String() string { return string(value) }
+func (value scanNetwork) Type() string   { return "scanNetwork" }
+func (value *scanNetwork) Set(input string) error {
+	switch input {
+	case magellan.ProtocolTCP, magellan.ProtocolTCP4, magellan.ProtocolTCP6:
+		*value = scanNetwork(input)
+		return nil
+	default:
+		return fmt.Errorf("must be tcp, tcp4, or tcp6")
+	}
+}
+
+type scanAssetTypes struct {
+	values  []string
+	changed bool
+}
+
+func (value *scanAssetTypes) String() string { return "[" + strings.Join(value.values, ",") + "]" }
+func (value *scanAssetTypes) Type() string   { return "stringSlice" }
+func (value *scanAssetTypes) Set(input string) error {
+	items, err := csv.NewReader(strings.NewReader(input)).Read()
+	if err != nil || len(items) == 0 {
+		return fmt.Errorf("must include at least one asset type: %s or %s", magellan.BMC, magellan.PDU)
+	}
+	for _, item := range items {
+		if magellan.Scanner(item) != magellan.BMC && magellan.Scanner(item) != magellan.PDU {
+			return fmt.Errorf("asset types must be %s or %s", magellan.BMC, magellan.PDU)
+		}
+	}
+	if !value.changed {
+		value.values = items
+		value.changed = true
+	} else {
+		value.values = append(value.values, items...)
+	}
+	return nil
+}
 
 // The `scan` command is usually the first step to using the CLI tool.
 // This command will perform a network scan over a subnet by supplying
@@ -61,11 +117,12 @@ var ScanCmd = &cobra.Command{
   # assumes subnet without CIDR has a subnet-mask of 255.255.0.0
   magellan scan --subnet 10.0.0.0 --subnet 172.16.0.0 --subnet-mask 255.255.0.0 --cache ./assets.db
 
-  # pipe 'scan' output as input for 'scan' (requires that 'collect' accept the same data format as 'scan')
+	# pipe scan output to collect (use pipefail and disable collect cache fallback)
   magellan secrets generatekey -f key.txt
   export MASTER_KEY=$(cat key.txt)
   magellan secrets store default $username:$password -f secrets.json
-  magellan scan --subnet 172.18.0.0/24 --port 5000 -i -F yaml | magellan collect -i -f yaml --secrets-file secrets.json
+	set -o pipefail
+	magellan scan --subnet 172.18.0.0/24 --port 5000 -i -F yaml | magellan collect --cache= -i -f yaml --secrets-file secrets.json
   
   // perform scan to find emulator BMCS by setting environment variables
   make emulator
@@ -91,28 +148,17 @@ to collect inventory data.
 
 The output of the 'scan' can be piped as input to 'collect', but both commands 
 must use the same data format specified with '-f/--input-format' and 
-'-F/--output-format'.
+'-F/--output-format'. Use 'collect --cache=' to prevent fallback to cached
+assets if scan emits no output. For automation, use fresh output files and
+chain commands with &&; pipefail reports failure but does not stop downstream
+commands from running.
 
 See 'magellan-scan(1)' for more details. See 'magellan(1)' for a list of available environment variables.
 	`,
 
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if scheme != "https" && scheme != "http" {
-			return fmt.Errorf("scan scheme must be http or https")
-		}
-		if protocol != "tcp" && protocol != "tcp4" && protocol != "tcp6" {
-			return fmt.Errorf("scan protocol must be tcp, tcp4, or tcp6")
-		}
 		if timeout <= 0 {
 			return fmt.Errorf("scan timeout must be positive")
-		}
-		if len(include) == 0 {
-			return fmt.Errorf("scan requires at least one asset type")
-		}
-		for _, assetType := range include {
-			if assetType != "bmcs" && assetType != "pdus" {
-				return fmt.Errorf("scan asset types must be bmcs or pdus")
-			}
 		}
 		if outputPath != "" && scanOutputFormat == "" {
 			return fmt.Errorf("scan output file requires an output format")
@@ -131,7 +177,7 @@ See 'magellan-scan(1)' for more details. See 'magellan(1)' for a list of availab
 		}
 		for index, host := range args {
 			if !strings.Contains(host, "://") {
-				host = scheme + "://" + host
+				host = scheme.String() + "://" + host
 			}
 			parsed, err := url.ParseRequestURI(host)
 			if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
@@ -144,11 +190,11 @@ See 'magellan-scan(1)' for more details. See 'magellan(1)' for a list of availab
 				}
 			}
 		}
-		targetHosts := urlx.FormatHosts(args, ports, scheme)
+		targetHosts := urlx.FormatHosts(args, ports, scheme.String())
 
 		for _, subnet := range subnets {
 			// generate a slice of all hosts to scan from subnets
-			subnetHosts := magellan.GenerateHostsWithSubnet(subnet, &subnetMask, ports, scheme)
+			subnetHosts := magellan.GenerateHostsWithSubnet(subnet, &subnetMask, ports, scheme.String())
 			if len(subnetHosts) == 0 {
 				return fmt.Errorf("invalid or empty scan subnet")
 			}
@@ -165,7 +211,7 @@ See 'magellan-scan(1)' for more details. See 'magellan(1)' for a list of availab
 			"hosts":           "set '--log-level' to 'trace' to show",
 			"cache":           cachePath,
 			"concurrency":     concurrency,
-			"protocol":        protocol,
+			"protocol":        scanProtocol,
 			"subnets":         subnets,
 			"subnet-mask":     subnetMask.String(),
 			"cert":            cacertPath,
@@ -186,13 +232,13 @@ See 'magellan-scan(1)' for more details. See 'magellan(1)' for a list of availab
 		// scan and store scanned data in cache
 		foundAssets := magellan.ScanForAssets(&magellan.ScanParams{
 			TargetHosts:    targetHosts,
-			Scheme:         scheme,
-			Protocol:       protocol,
+			Scheme:         scheme.String(),
+			Protocol:       scanProtocol.String(),
 			Concurrency:    concurrency,
 			Timeout:        timeout,
 			DisableProbing: disableProbing,
 			Insecure:       insecureScope.BMC(),
-			Include:        include,
+			Include:        include.values,
 		})
 
 		if len(foundAssets) > 0 {
@@ -249,8 +295,8 @@ See 'magellan-scan(1)' for more details. See 'magellan(1)' for a list of availab
 
 func init() {
 	ScanCmd.Flags().IntSliceVar(&ports, "port", nil, "Adds additional ports to scan for each host with unspecified ports.")
-	ScanCmd.Flags().StringVar(&scheme, "scheme", "https", "Set the default scheme to use if not specified in host URI.")
-	ScanCmd.Flags().StringVar(&protocol, "protocol", "tcp", "Set the default protocol to use in scan.")
+	ScanCmd.Flags().Var(&scheme, "scheme", "Set the default scheme to use if not specified in host URI.")
+	ScanCmd.Flags().Var(&scanProtocol, "protocol", "Set the default protocol to use in scan.")
 	ScanCmd.Flags().StringSliceVar(&subnets, "subnet", nil, "Add additional hosts from specified subnets to scan.")
 	ScanCmd.Flags().IPMaskVar(&subnetMask, "subnet-mask", net.IPv4Mask(255, 255, 255, 0), "Set the default subnet mask to use for with all subnets not using CIDR notation.")
 	ScanCmd.Flags().BoolVar(&disableProbing, "disable-probing", false, "Disable probing found assets for Redfish service(s) running on BMC nodes.")
@@ -258,7 +304,7 @@ func init() {
 	registerInsecureFlag(ScanCmd, "Skip TLS certificate verification during probe.")
 	ScanCmd.Flags().VarP(&scanOutputFormat, "output-format", "F", "Sets the output format (json, yaml).")
 	ScanCmd.Flags().StringVarP(&outputPath, "output", "o", "", "Sets the output file path (for json/yaml formats).")
-	ScanCmd.Flags().StringSliceVar(&include, "include", []string{"bmcs"}, "Asset types to scan for (bmcs, pdus).")
+	ScanCmd.Flags().Var(&include, "include", "Asset types to scan for (bmcs, pdus).")
 
 	rootCmd.AddCommand(ScanCmd)
 }
