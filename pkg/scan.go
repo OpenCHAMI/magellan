@@ -22,14 +22,17 @@ type RemoteAsset struct {
 	Protocol    string    `json:"protocol"`
 	State       bool      `json:"state"`
 	Timestamp   time.Time `json:"timestamp"`
-	ServiceType Scanner   `json:"service_type,omitempty"`
+	ServiceType Scanner   `json:"service_type,omitempty" db:"service_type"`
 }
 
 type Scanner string
 
 const (
-	BMC Scanner = "bmcs"
-	PDU Scanner = "pdus"
+	BMC          Scanner = "bmcs"
+	PDU          Scanner = "pdus"
+	ProtocolTCP          = "tcp"
+	ProtocolTCP4         = "tcp4"
+	ProtocolTCP6         = "tcp6"
 )
 
 func (st Scanner) String() string {
@@ -107,8 +110,9 @@ func ScanForAssets(params *ScanParams) []RemoteAsset {
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: params.Insecure},
 	}
 	probeClient := &http.Client{
-		Timeout:   time.Duration(params.Timeout) * time.Second,
-		Transport: transport,
+		Timeout:       time.Duration(params.Timeout) * time.Second,
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 
 	var wg sync.WaitGroup

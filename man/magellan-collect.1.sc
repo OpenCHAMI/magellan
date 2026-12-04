@@ -29,11 +29,15 @@ magellan collect pdu x3000m0 --username admin --password initial0
 // Collect from multiple PDUs and send to SMD++
 magellan collect pdu x3000m0 x3000m1 -u admin -p initial0 | magellan send https://smd.example.com
 
-// Take the output of 'scan' and input directly into 'collect'
-magellan scan --subnet 172.18.0.0/24 --port 5000 -l info -i -F json | ./magellan collect -f json --show-output -i
+// Pipe scan into collect without falling back to a cache
+set -o pipefail
+magellan scan --subnet 172.18.0.0/24 --port 5000 -l info -i -F json | ./magellan collect --cache= -f json --show-output -i
 
 // Complete flow combined as a single line
-magellan scan --subnet 172.18.0.0/24 --port 5000 -l info -i -F json | ./magellan collect -f json --show-output -i | magellan send https://smd.example.com
+magellan scan --subnet 172.18.0.0/24 --port 5000 -l info -i -F json | ./magellan collect --cache= -f json --show-output -i | magellan send https://smd.example.com
+
+For automation, prefer fresh output files and chain commands with &&. Pipefail
+reports failure but does not stop downstream commands from running.
 
 # FLAGS
 

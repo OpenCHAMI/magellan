@@ -341,10 +341,13 @@ We can continuously do this whenever we want to update the state of our inventor
 Alternatively, we can also pipe the contents from 'send' directly to 'collect'.
 
 ```
-magellan scan --subnet 172.16.0.0/24 | magellan collect
+set -o pipefail
+magellan scan --subnet 172.16.0.0/24 -F json | magellan collect --cache= -f json
 ```
 
 This allows getting the inventory data dynamically while avoiding writing to disk.
+Pipefail reports failure but does not stop downstream commands from running; for
+automation, use fresh files and chain commands with &&.
 We can also do this in two steps if for some reason, we want to edit the scanned
 asset data before a 'collect'.
 

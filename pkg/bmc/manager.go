@@ -40,16 +40,18 @@ var DefaultManager = NewManager()
 func (m *Manager) ConnectContext(ctx context.Context, cfg ConnConfig) (*gofish.APIClient, error) {
 	creds, err := cfg.GetUserPass()
 	if err != nil {
-		log.Error().Err(err).Msg("failed to load BMC credentials")
+		log.Error().Msg("failed to load BMC credentials")
 		return nil, err
 	}
 
+	transport := http.DefaultTransport.(*http.Transport).Clone()
 	clientConfig := gofish.ClientConfig{
-		Endpoint:  cfg.URI,
-		Username:  creds.Username,
-		Password:  creds.Password,
-		Insecure:  cfg.Insecure,
-		BasicAuth: true,
+		Endpoint:   cfg.URI,
+		Username:   creds.Username,
+		Password:   creds.Password,
+		Insecure:   cfg.Insecure,
+		BasicAuth:  true,
+		HTTPClient: &http.Client{Transport: transport},
 	}
 	if cfg.CACertPath != "" {
 		caCert, readErr := os.ReadFile(cfg.CACertPath)
@@ -63,12 +65,10 @@ func (m *Manager) ConnectContext(ctx context.Context, cfg ConnConfig) (*gofish.A
 		if ok := certPool.AppendCertsFromPEM(caCert); !ok {
 			return nil, fmt.Errorf("failed to parse CA certificate %q", cfg.CACertPath)
 		}
-		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.TLSClientConfig = &tls.Config{
 			MinVersion: tls.VersionTLS12,
 			RootCAs:    certPool,
 		}
-		clientConfig.HTTPClient = &http.Client{Transport: transport}
 	}
 
 	api, err := gofish.ConnectContext(ctx, clientConfig)
@@ -79,7 +79,7 @@ func (m *Manager) ConnectContext(ctx context.Context, cfg ConnConfig) (*gofish.A
 		if strings.HasPrefix(err.Error(), "401:") {
 			err = fmt.Errorf("authentication failed.  Check your username and password: %s", cfg.URI)
 		}
-		log.Error().Err(err).Msg("could not connect to the specified BMC")
+		log.Error().Msg("could not connect to the specified BMC")
 		return nil, err
 	}
 	return api, nil

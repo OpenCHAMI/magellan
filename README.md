@@ -122,6 +122,57 @@ go mod tidy && go build
 
 This might take some time to complete initially because of the `go-sqlite3` driver, but should be much faster for subsequent builds.
 
+### Discovery Exit Status
+
+Use the exit status of each command before moving to the next stage. For example,
+with `COLLECT_USERNAME`, `COLLECT_PASSWORD` and (if needed) `ACCESS_TOKEN` already
+set in the environment. Create a fresh directory for each run so files from an
+earlier run cannot be mistaken for new results:
+
+```bash
+workdir=$(mktemp -d) &&
+  magellan scan "$BMC_URL" --disable-cache -F json -o "$workdir/assets.json" &&
+  magellan collect --cache= -d "@$workdir/assets.json" -o "$workdir/inventory.json" &&
+  magellan send -d "@$workdir/inventory.json" "$SMD_URL"
+```
+
+For a lab BMC with an untrusted TLS certificate, use `--insecure` on `scan` and
+`collect` only when appropriate. For SMD with a private CA, use `send --cacert`.
+For Bash pipelines, use `set -o pipefail` to retain upstream failures and
+`collect --cache=` to prevent fallback to old cached assets when scan writes
+nothing. `pipefail` reports failure but does not stop downstream commands from
+running, so the fresh-file `&&` workflow is preferable for automation. Remove
+the temporary directory after the run.
+
+| Command | Exit `0` | Exit `1` |
+| --- | --- | --- |
+| `scan` | At least one configured asset was found and requested outputs succeeded. | No responsive assets, invalid settings, or a cache/output error. |
+| `collect` | Every active, mapped target was collected and requested outputs succeeded. A valid ID map may explicitly exclude every target. | Any required collection fails, even if other BMCs succeeded, or input/configuration/output fails. |
+| `send` | SMD returned HTTP 2xx for every endpoint request (including successful `--force-update` retries). | Invalid input/configuration, failed transport, or HTTP rejection. Earlier requests may already have succeeded. |
+
+By exit code alone, an operator cannot distinguish an empty subnet from filtered
+ports, DNS/routing or TLS failures, or a service probe that does not return HTTP
+200. Having some results
+does not prove the scan reached every target. `--disable-probing` detects open
+ports, not Redfish services. A scan does not validate BMC credentials.
+`collect` skips known PDUs, inactive assets, and unmapped hosts in a valid user ID
+map. It does not publish new inventory on crawl failure; the Go API returns
+partial results with a non-nil error. Optional enrichment, such as a matching
+MAC address, may be unavailable, and a BMC that omits resources without an error
+cannot be distinguished from one that has no such resources. `send` confirms
+HTTP acceptance only; it cannot verify downstream SMD processing or persistence.
+
+These guarantees apply to a build containing the discovery error-reporting
+changes, not the published `v0.9.0` image. From the updated checkout, build with
+`go build -o magellan .` or `make container FQCN=magellan:discovery-exit-status`.
+Use the local image tag until a release containing the fix is published.
+
+To validate on a real lab BMC, run `go test -tags=integration ./tests -run '^TestLiveDiscovery$' -v`
+with `MAGELLAN_TEST_BMC_URL` and the collection credentials set. The test makes
+one invalid-credential collection; use a lab account that can tolerate failed
+authentication. Set `MAGELLAN_TEST_REJECTING_SMD_URL` to also test HTTP rejection
+of invalid inventory by a real lab SMD.
+
 ### Docker
 
 The tool can also run using Docker. There are two Dockerfiles for different build workflows:
@@ -401,20 +452,22 @@ This maintains the original behavior of passing the `--host` flag to `collect` w
 
 #### Modular Workflows
 
-The `magellan` CLI commands can be ran in a single command or broken up to run different parts of the workflow without needing to write to the filesystem.
+The `magellan` CLI commands can be run in a single command or broken up to run different parts of the workflow without needing to write to the filesystem. For automation, prefer the fresh-file `&&` workflow in [Discovery Exit Status](#discovery-exit-status).
 
 For example, the `scan`, `collect`, and `send` can be done in a single command.
 
 ```bash
 # scan -> collect -> send
-magellan scan --subnet 172.18.0.0/24 --port 5000 -l info -i -F json | magellan collect -f json --show-output -i | magellan send https://smd.example.com
+set -o pipefail
+magellan scan --subnet 172.18.0.0/24 --port 5000 -l info -i -F json | magellan collect --cache= -f json --show-output -i | magellan send https://smd.example.com
 ```
 
 Alternatively, we can run `scan -> collect` and `collect -> send` parts separately if we're only interested in performing one part of the process.
 
 ```bash
 # scan -> collect
-magellan scan --subnet 172.18.0.0/24 --port 5000 -l info -i -F json | magellan collect -f json --show-output -i
+set -o pipefail
+magellan scan --subnet 172.18.0.0/24 --port 5000 -l info -i -F json | magellan collect --cache= -f json --show-output -i
 
 # collect -> send
 magellan collect pdu x3000m0 x3000m1 -u admin -p initial0 | magellan send https://smd.example.com

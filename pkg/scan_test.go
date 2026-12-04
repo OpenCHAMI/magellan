@@ -262,7 +262,7 @@ func TestScanForAssetsInputAndProbeModes(t *testing.T) {
 	assert.Equal(t, PDU, got[0].ServiceType)
 
 	got = ScanForAssets(&ScanParams{
-		TargetHosts: [][]string{{server.URL}}, Protocol: "tcp", Concurrency: 1,
+		TargetHosts: [][]string{{server.URL}}, Protocol: ProtocolTCP, Concurrency: 1,
 		Timeout: 1, DisableProbing: true,
 	})
 	assert.Len(t, got, 1)
