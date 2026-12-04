@@ -17,7 +17,7 @@ func TestParseInventory(t *testing.T) {
 		dataFormat     format.DataFormat
 	}{
 		{"json", `[{"ID":"x0c0s0b0","FQDN":"bmc.example","Systems":[{"node_id":"Node0"}] }]`, format.FORMAT_JSON},
-		{"yaml", "- ID: x0c0s0b0\n  FQDN: bmc.example\n  Systems:\n    - nodeid: Node0\n", format.FORMAT_YAML},
+		{"yaml", "- ID: x0c0s0b0\n  FQDN: bmc.example\n  Systems:\n    - node_id: Node0\n", format.FORMAT_YAML},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
