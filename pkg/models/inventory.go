@@ -56,7 +56,7 @@ type SerialConsoleConfig struct {
 }
 
 type SerialConsole struct {
-	IPMI   SerialConsoleConfig `json:"impi,omitempty" yaml:"impi,omitempty"`
+	IPMI   SerialConsoleConfig `json:"ipmi,omitempty" yaml:"ipmi,omitempty"`
 	Telnet SerialConsoleConfig `json:"telnet,omitempty" yaml:"telnet,omitempty"`
 	SSH    SerialConsoleConfig `json:"ssh,omitempty" yaml:"ssh,omitempty"`
 }
