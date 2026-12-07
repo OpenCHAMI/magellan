@@ -155,6 +155,7 @@ func (f *rotateCommandFixture) ServeHTTP(w http.ResponseWriter, r *http.Request)
 }
 
 func TestRotateAccountCommandUsesLocalReplacementAndSelectedDestinationStore(t *testing.T) {
+	t.Setenv(rotationPasswordEnv, "")
 	oldBackend := secretsBackend
 	oldSourceFile, oldSourceID := rotationSecretsFile, rotationPasswordSecretID
 	oldDestinationFile := bmc.SettingsSecretsFile

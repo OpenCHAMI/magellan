@@ -1,11 +1,14 @@
 package bmc
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 
@@ -68,6 +71,7 @@ type rotateRedfishFixture struct {
 	password          string
 	accountUsername   string
 	patchStatus       int
+	applyBeforeError  bool
 	rejectReplacement bool
 	passwordChanged   bool
 	patchCount        int
@@ -115,12 +119,14 @@ func (f *rotateRedfishFixture) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.patchCount++
+		if f.patchStatus == 0 || f.applyBeforeError {
+			f.password = payload["Password"]
+			f.passwordChanged = true
+		}
 		if f.patchStatus != 0 {
 			http.Error(w, "injected PATCH failure", f.patchStatus)
 			return
 		}
-		f.password = payload["Password"]
-		f.passwordChanged = true
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		http.NotFound(w, r)
@@ -184,6 +190,22 @@ func TestRotateStoredAccountReportsPATCHFailureWithoutChangingStore(t *testing.T
 	require.JSONEq(t, `{"username":"test_user","password":"old-password"}`, store.value(server.URL))
 }
 
+func TestRotateStoredAccountReportsPATCHFailureAfterBMCChange(t *testing.T) {
+	server, fixture := newRotateRedfishFixture(t)
+	fixture.patchStatus = http.StatusInternalServerError
+	fixture.applyBeforeError = true
+	store := newRotateTestStore()
+	store.values[server.URL] = `{"username":"test_user","password":"old-password"}`
+
+	err := RotateStoredAccount(server.URL, "2", "new-password", store, false, "")
+	require.ErrorContains(t, err, "BMC may still have applied the change")
+	require.ErrorContains(t, err, "Do not retry blindly")
+	require.ErrorContains(t, err, "independent administrator access")
+	require.Equal(t, "new-password", fixture.password)
+	require.Equal(t, 1, fixture.patchCount)
+	require.JSONEq(t, `{"username":"test_user","password":"old-password"}`, store.value(server.URL))
+}
+
 func TestRotateStoredAccountReportsVerificationFailureAndLeavesStoreUnchanged(t *testing.T) {
 	server, fixture := newRotateRedfishFixture(t)
 	fixture.rejectReplacement = true
@@ -206,6 +228,69 @@ func TestRotateStoredAccountReportsStoreFailureAfterBMCChange(t *testing.T) {
 	require.ErrorContains(t, err, "bmc password changed but credential-store write failed")
 	require.Equal(t, "new-password", fixture.password)
 	require.JSONEq(t, `{"username":"test_user","password":"old-password"}`, store.value(server.URL))
+}
+
+func TestRotateStoredAccountReportsOpenBaoWriteFailureAfterBMCChange(t *testing.T) {
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(name, "BAO_") || strings.HasPrefix(name, "VAULT_") {
+			t.Setenv(name, "")
+		}
+	}
+
+	bmcServer, fixture := newRotateRedfishFixture(t)
+	credential := `{"username":"test_user","password":"old-password"}`
+	path := "/v1/magellan/data/" + base64.RawURLEncoding.EncodeToString([]byte(bmcServer.URL))
+	var mu sync.Mutex
+	var requests []string
+	var writtenCredential string
+	baoServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		if r.URL.Path != path || r.Header.Get("X-Vault-Token") != "test-token" {
+			http.Error(w, `{"errors":["unexpected request"]}`, http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"data": map[string]string{"value": credential}, "metadata": map[string]any{"version": 1}}})
+		case http.MethodPost, http.MethodPut:
+			var body struct {
+				Data map[string]string `json:"data"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, `{"errors":["invalid request"]}`, http.StatusBadRequest)
+				return
+			}
+			writtenCredential = body.Data["value"]
+			http.Error(w, `{"errors":["permission denied"]}`, http.StatusForbidden)
+		default:
+			http.Error(w, `{"errors":["method not allowed"]}`, http.StatusMethodNotAllowed)
+		}
+	}))
+	t.Cleanup(baoServer.Close)
+	t.Setenv("BAO_ADDR", baoServer.URL)
+	t.Setenv("BAO_TOKEN", "test-token")
+	t.Setenv("BAO_MAX_RETRIES", "0")
+	store, err := secrets.NewBaoSecretStore(secrets.StoreConfig{Backend: secrets.BackendBao})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	err = RotateStoredAccount(bmcServer.URL, "2", "new-password", store, false, "")
+	require.ErrorContains(t, err, "bmc password changed but credential-store write failed")
+	require.ErrorContains(t, err, "retained replacement password")
+	require.ErrorContains(t, err, "permission denied")
+	require.Equal(t, "new-password", fixture.password)
+	require.Equal(t, 1, fixture.patchCount)
+	storedCredential, err := store.GetSecretByID(bmcServer.URL)
+	require.NoError(t, err)
+	require.JSONEq(t, credential, storedCredential)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, []string{"GET " + path, "PUT " + path, "GET " + path}, requests)
+	require.JSONEq(t, `{"username":"test_user","password":"new-password"}`, writtenCredential)
 }
 
 func TestRotateStoredAccountRequiresExactPersistentCredential(t *testing.T) {

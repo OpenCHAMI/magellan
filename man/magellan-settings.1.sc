@@ -115,6 +115,8 @@ used for all commands.
 : a command argument, but environment variables may be visible to privileged
 : local users while the process runs.
 
+Before testing on hardware, ensure independent administrator access is available
+to recover the account, and retain the replacement password independently.
 A failed or timed-out Redfish PATCH can have an ambiguous outcome: the BMC may
 have applied the new password even though Magellan received no definitive
 response. The credential store is not updated until verification succeeds. Do

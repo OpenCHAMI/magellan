@@ -24,7 +24,8 @@ var rotateAccountCmd = &cobra.Command{
 password from MAGELLAN_NEW_PASSWORD, or from Magellan's local encrypted secrets
 file when that environment variable is unset. The updated BMC credential is
 saved to the selected --secrets-backend. There is no automatic recovery or
-concurrent-writer protection. Use only a recoverable lab account.`,
+concurrent-writer protection. Use only a recoverable lab account with
+independent administrator access available before rotating.`,
 	Args: cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		endpoint, err := bmc.SettingsEndpoint(args[0])
