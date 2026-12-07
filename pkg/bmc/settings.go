@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/openchami/magellan/internal/format"
 	"github.com/openchami/magellan/pkg/secrets"
@@ -991,6 +992,10 @@ func ResolveSettingsPath(start any, path []string) (any, error) {
 //     and 401 (authentication failed).
 //  4. Returns the active gofish client.
 func ConnectWithCredentials(uri string, store secrets.SecretStore, insecure bool, caCertPath string) (*gofish.APIClient, error) {
+	return connectWithCredentialsTimeout(uri, store, insecure, caCertPath, 0)
+}
+
+func connectWithCredentialsTimeout(uri string, store secrets.SecretStore, insecure bool, caCertPath string, timeout time.Duration) (*gofish.APIClient, error) {
 	if store == nil {
 		return nil, fmt.Errorf("credential store is invalid")
 	}
@@ -1006,6 +1011,11 @@ func ConnectWithCredentials(uri string, store secrets.SecretStore, insecure bool
 		Insecure:  insecure,
 		BasicAuth: true,
 	}
+	var transport *http.Transport
+	if timeout > 0 || caCertPath != "" {
+		transport = http.DefaultTransport.(*http.Transport).Clone()
+		clientConfig.HTTPClient = &http.Client{Transport: transport, Timeout: timeout}
+	}
 	if caCertPath != "" {
 		caCert, readErr := os.ReadFile(caCertPath)
 		if readErr != nil {
@@ -1018,12 +1028,10 @@ func ConnectWithCredentials(uri string, store secrets.SecretStore, insecure bool
 		if ok := certPool.AppendCertsFromPEM(caCert); !ok {
 			return nil, fmt.Errorf("failed to parse CA certificate %q", caCertPath)
 		}
-		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.TLSClientConfig = &tls.Config{
 			MinVersion: tls.VersionTLS12,
 			RootCAs:    certPool,
 		}
-		clientConfig.HTTPClient = &http.Client{Transport: transport}
 	}
 
 	// initialize gofish client

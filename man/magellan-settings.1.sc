@@ -11,7 +11,7 @@ magellan settings list <node> [<category> [<item> [<property>...]]] [OPTIONS]++
 magellan settings get <node> <category> [item] [property...] [OPTIONS]++
 magellan settings set <node> <category> [<item>] <property> <value> [OPTIONS]++
 magellan settings reset <node> [OPTIONS]
-magellan settings rotate-account <bmc> <account-id> --new-password-secret-id <id> [OPTIONS]
+magellan settings rotate-account <bmc> <account-id> [--new-password-secret-id <id>] [OPTIONS]
 
 # DESCRIPTION
 
@@ -71,6 +71,9 @@ used for all commands.
 : *--new-password-secret-id*. After an authenticated read verifies the new
 : password, the updated BMC credential is written to the selected
 : *--secrets-backend* (local, bao, or vault).
+: The current credential must be stored under the exact BMC endpoint, including
+: any explicitly specified port. The global *--timeout* bounds each Redfish
+: request and must be positive.
 
 # FLAGS
 
@@ -121,8 +124,10 @@ A failed or timed-out Redfish PATCH can have an ambiguous outcome: the BMC may
 have applied the new password even though Magellan received no definitive
 response. The credential store is not updated until verification succeeds. Do
 not retry blindly; use independent administrator access to determine which
-password works and repair the credential store if needed. Automatic recovery
-and concurrent-writer protection are not implemented.
+password works and repair the credential store if needed. A failed store write
+may also have succeeded despite the error; verify the stored credential before
+repairing it. Automatic recovery and concurrent-writer protection are not
+implemented.
 
 *-i, --insecure* _scope_
 :	Skip TLS certificate verification, for the given scope: *none* (verify

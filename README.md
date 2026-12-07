@@ -748,6 +748,8 @@ The `get` and `set` commands support a direct BMC address (IP or hostname) as th
 
 `settings rotate-account` reads the replacement password from `MAGELLAN_NEW_PASSWORD` by default, independently of the backend used for the current BMC credential. If that variable is unset, it can read a replacement credential from Magellan's local encrypted secrets file using `--new-password-secret-id`. After the BMC change is verified, Magellan updates the current credential in the selected backend (`local`, `bao`, or `vault`).
 
+The current credential must be stored under the exact BMC endpoint, including any explicitly specified port. The global `--timeout` bounds each Redfish request and must be positive. Before testing on hardware, ensure independent administrator access is available and retain the replacement password independently. A failed store write may itself have succeeded; verify the stored credential before repairing it.
+
 For example, rotate while using OpenBao for the current BMC credential. Read the new password without echo, then pass it only in the environment of the Magellan process:
 
 ```bash

@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/openchami/magellan/pkg/bmc"
 	"github.com/openchami/magellan/pkg/secrets"
+	"github.com/rs/zerolog/log"
 	"github.com/spf13/cobra"
 )
 
@@ -40,7 +42,14 @@ independent administrator access available before rotating.`,
 		if err != nil {
 			return err
 		}
-		if err := bmc.RotateStoredAccount(endpoint, args[1], newPassword, store, insecureScope.BMC(), cacertPath); err != nil {
+		if closer, ok := store.(interface{ Close() error }); ok {
+			defer func() {
+				if err := closer.Close(); err != nil {
+					log.Warn().Err(err).Msg("failed to close credential store")
+				}
+			}()
+		}
+		if err := bmc.RotateStoredAccount(endpoint, args[1], newPassword, store, insecureScope.BMC(), cacertPath, time.Duration(timeout)*time.Second); err != nil {
 			return err
 		}
 		_, err = fmt.Fprintln(cmd.OutOrStdout(), "BMC password verified and updated credential saved to the selected secrets backend.")

@@ -160,12 +160,14 @@ func TestRotateAccountCommandUsesLocalReplacementAndSelectedDestinationStore(t *
 	oldSourceFile, oldSourceID := rotationSecretsFile, rotationPasswordSecretID
 	oldDestinationFile := bmc.SettingsSecretsFile
 	oldCACert, oldScope := cacertPath, insecureScope
+	oldTimeout := timeout
 	oldInsecure, oldInsecureTLS, oldSettingsBackend := bmc.SettingsInsecure, bmc.SettingsInsecureTLS, bmc.SettingsSecretsBackend
 	t.Cleanup(func() {
 		secretsBackend = oldBackend
 		rotationSecretsFile, rotationPasswordSecretID = oldSourceFile, oldSourceID
 		bmc.SettingsSecretsFile = oldDestinationFile
 		cacertPath, insecureScope = oldCACert, oldScope
+		timeout = oldTimeout
 		bmc.SettingsInsecure, bmc.SettingsInsecureTLS = oldInsecure, oldInsecureTLS
 		bmc.SettingsSecretsBackend = oldSettingsBackend
 	})
@@ -204,6 +206,10 @@ func TestRotateAccountCommandUsesLocalReplacementAndSelectedDestinationStore(t *
 	var output bytes.Buffer
 	rotateAccountCmd.SetOut(&output)
 	t.Cleanup(func() { rotateAccountCmd.SetOut(nil) })
+	timeout = 0
+	require.ErrorContains(t, rotateAccountCmd.RunE(rotateAccountCmd, []string{server.URL, "2"}), "timeout must be positive")
+	require.Equal(t, "current", fixture.password)
+	timeout = 5
 	require.NoError(t, rotateAccountCmd.RunE(rotateAccountCmd, []string{server.URL, "2"}))
 	require.Contains(t, output.String(), "saved to the selected secrets backend")
 	require.Equal(t, "replacement", fixture.password)
