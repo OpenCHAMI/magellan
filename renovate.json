@@ -3,6 +3,29 @@
   "extends": [
     "github>OpenCHAMI/.github//renovate-config/default",
     "config:recommended"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^build-in-container\\.sh$/"],
+      "matchStrings": [
+        "go(?<currentValue>\\d+\\.\\d+\\.\\d+)\\.linux-amd64\\.tar\\.gz"
+      ],
+      "depNameTemplate": "go",
+      "datasourceTemplate": "golang-version"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Update Go in go.mod, Dockerfile, and release helper together",
+      "matchManagers": ["gomod", "dockerfile", "custom.regex"],
+      "matchDepNames": ["go", "golang"],
+      "groupName": "Go toolchain",
+      "groupSlug": "go-toolchain",
+      "rangeStrategy": "bump",
+      "minimumReleaseAge": "7 days",
+      "minimumGroupSize": 3
+    }
   ]
 }
 
