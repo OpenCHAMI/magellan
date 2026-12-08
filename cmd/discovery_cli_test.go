@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/openchami/magellan/internal/cache/sqlite"
 	"github.com/openchami/magellan/internal/format"
@@ -33,18 +35,26 @@ func TestScanExampleIndentation(t *testing.T) {
 func TestDiscoveryCLI(t *testing.T) {
 	work := t.TempDir()
 	binary := filepath.Join(work, "magellan")
-	build := exec.Command("go", "build", "-o", binary, "..")
+	buildCtx, cancelBuild := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancelBuild()
+	build := exec.CommandContext(buildCtx, "go", "build", "-o", binary, "..")
+	build.WaitDelay = 5 * time.Second
 	output, err := build.CombinedOutput()
+	require.NoError(t, buildCtx.Err(), "building magellan timed out: %s", output)
 	require.NoError(t, err, "%s", output)
 
-	run := func(input []byte, args ...string) (string, string, int) {
+	run := func(t *testing.T, input []byte, args ...string) (string, string, int) {
 		t.Helper()
-		command := exec.Command(binary, args...)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		command := exec.CommandContext(ctx, binary, args...)
+		command.WaitDelay = 5 * time.Second
 		command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + work, "XDG_CONFIG_HOME=" + work, "NO_PROXY=*"}
 		command.Stdin = bytes.NewReader(input)
 		var stdout, stderr bytes.Buffer
 		command.Stdout, command.Stderr = &stdout, &stderr
 		err := command.Run()
+		require.NoError(t, ctx.Err(), "magellan %q timed out; stdout: %s; stderr: %s", args, stdout.String(), stderr.String())
 		if err == nil {
 			return stdout.String(), stderr.String(), 0
 		}
@@ -91,7 +101,7 @@ func TestDiscoveryCLI(t *testing.T) {
 
 	t.Run("mixed scan and cache", func(t *testing.T) {
 		cache := filepath.Join(work, "mixed.db")
-		stdout, stderr, code := run(nil, "scan", bmc.URL, pdu.URL, "--include", "bmcs,pdus", "--cache", cache, "-F", "json")
+		stdout, stderr, code := run(t, nil, "scan", bmc.URL, pdu.URL, "--include", "bmcs,pdus", "--cache", cache, "-F", "json")
 		require.Zero(t, code, stderr)
 		var scanned []magellan.RemoteAsset
 		require.NoError(t, json.Unmarshal([]byte(stdout), &scanned))
@@ -110,15 +120,15 @@ func TestDiscoveryCLI(t *testing.T) {
 				args[len(args)-1] = "--cache=" + cache
 				input = nil
 			}
-			inventory, diagnostics, exit := run(input, args...)
+			inventory, diagnostics, exit := run(t, input, args...)
 			require.Zero(t, exit, diagnostics)
 			var records []map[string]any
 			require.NoError(t, json.Unmarshal([]byte(inventory), &records))
 			require.Len(t, records, 1)
 		}
-		yaml, diagnostics, exit := run(nil, "scan", bmc.URL, pdu.URL, "--include", "bmcs,pdus", "--disable-cache", "-F", "yaml")
+		yaml, diagnostics, exit := run(t, nil, "scan", bmc.URL, pdu.URL, "--include", "bmcs,pdus", "--disable-cache", "-F", "yaml")
 		require.Zero(t, exit, diagnostics)
-		inventory, diagnostics, exit := run([]byte(yaml), "collect", "--cache=", "--username", "test", "--password", "test", "--show-output", "-f", "yaml")
+		inventory, diagnostics, exit := run(t, []byte(yaml), "collect", "--cache=", "--username", "test", "--password", "test", "--show-output", "-f", "yaml")
 		require.Zero(t, exit, diagnostics)
 		var records []map[string]any
 		require.NoError(t, json.Unmarshal([]byte(inventory), &records))
@@ -132,7 +142,7 @@ func TestDiscoveryCLI(t *testing.T) {
 		address := listener.Addr().String()
 		require.NoError(t, listener.Close())
 		outputPath := filepath.Join(work, "no-response.json")
-		stdout, stderr, code := run(nil, "scan", "http://"+address, "--disable-cache", "-F", "json", "-o", outputPath)
+		stdout, stderr, code := run(t, nil, "scan", "http://"+address, "--disable-cache", "-F", "json", "-o", outputPath)
 		require.Equal(t, 1, code, stderr)
 		require.Contains(t, stderr, "no responsive assets")
 		require.Empty(t, stdout)
@@ -142,7 +152,7 @@ func TestDiscoveryCLI(t *testing.T) {
 	t.Run("invalid scan flags", func(t *testing.T) {
 		for _, flag := range []string{"--scheme=ftp", "--protocol=udp", "--include=", "--include=bmcs,unknown"} {
 			t.Run(flag, func(t *testing.T) {
-				stdout, _, code := run(nil, "scan", bmc.URL, flag, "--disable-cache", "-F", "json")
+				stdout, _, code := run(t, nil, "scan", bmc.URL, flag, "--disable-cache", "-F", "json")
 				require.Equal(t, 1, code)
 				require.Empty(t, stdout)
 			})
@@ -151,10 +161,19 @@ func TestDiscoveryCLI(t *testing.T) {
 
 	t.Run("scan environment", func(t *testing.T) {
 		for _, setting := range []string{"SCAN_SCHEME=ftp", "SCAN_PROTOCOL=udp", "SCAN_INCLUDE=bmcs,unknown"} {
-			command := exec.Command(binary, "scan", bmc.URL, "--disable-cache", "-F", "json")
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			command := exec.CommandContext(ctx, binary, "scan", bmc.URL, "--disable-cache", "-F", "json")
+			command.WaitDelay = 5 * time.Second
 			command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + work, "XDG_CONFIG_HOME=" + work, "NO_PROXY=*", setting}
+			var stderr bytes.Buffer
+			command.Stderr = &stderr
 			stdout, err := command.Output()
-			require.Error(t, err, setting)
+			ctxErr := ctx.Err()
+			cancel()
+			require.NoError(t, ctxErr, "magellan scan timed out with %s; stdout: %s; stderr: %s", setting, stdout, stderr.String())
+			var exit *exec.ExitError
+			require.ErrorAs(t, err, &exit, "%s; stderr: %s", setting, stderr.String())
+			require.Equal(t, 1, exit.ExitCode(), "%s; stderr: %s", setting, stderr.String())
 			require.Empty(t, stdout, setting)
 		}
 	})
@@ -182,7 +201,7 @@ func TestDiscoveryCLI(t *testing.T) {
 		require.NoError(t, err)
 		outputPath := filepath.Join(work, "inventory.json")
 		require.NoError(t, os.WriteFile(outputPath, []byte("old inventory"), 0o600))
-		stdout, stderr, code := run(input, "collect", "--cache=", "--username", "test", "--password", "test", "--bmc-id-map", mapping, "--show-output", "-o", outputPath)
+		stdout, stderr, code := run(t, input, "collect", "--cache=", "--username", "test", "--password", "test", "--bmc-id-map", mapping, "--show-output", "-o", outputPath)
 		require.Equal(t, 1, code, stderr)
 		require.Contains(t, stderr, "failed to collect data")
 		require.Empty(t, stdout)
@@ -190,7 +209,7 @@ func TestDiscoveryCLI(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "old inventory", string(contents))
 		newPath := filepath.Join(work, "new-inventory.json")
-		stdout, stderr, code = run(input, "collect", "--cache=", "--username", "test", "--password", "test", "--bmc-id-map", mapping, "--show-output", "-o", newPath)
+		stdout, stderr, code = run(t, input, "collect", "--cache=", "--username", "test", "--password", "test", "--bmc-id-map", mapping, "--show-output", "-o", newPath)
 		require.Equal(t, 1, code, stderr)
 		require.Empty(t, stdout)
 		require.NoFileExists(t, newPath)
@@ -203,7 +222,7 @@ func TestDiscoveryCLI(t *testing.T) {
 			http.Error(writer, "invalid inventory", http.StatusBadRequest)
 		}))
 		defer smd.Close()
-		stdout, stderr, code := run([]byte(`[{"ID":"x0c0s0b0"}]`), "send", smd.URL)
+		stdout, stderr, code := run(t, []byte(`[{"ID":"x0c0s0b0"}]`), "send", smd.URL)
 		require.Equal(t, 1, code, stderr)
 		require.Contains(t, stderr, "SMD rejected")
 		require.Empty(t, stdout)
