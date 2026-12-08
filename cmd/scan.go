@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/csv"
 	"fmt"
 	"net"
 	"net/url"
@@ -21,65 +20,15 @@ import (
 )
 
 var (
-	scheme           scanScheme  = magellan.SchemeHTTPS
-	scanProtocol     scanNetwork = magellan.ProtocolTCP
+	scheme           magellan.ScanScheme  = magellan.SchemeHTTPS
+	scanProtocol     magellan.ScanNetwork = magellan.ProtocolTCP
 	subnets          []string
 	subnetMask       net.IPMask
-	include          = scanAssetTypes{values: []string{string(magellan.BMC)}}
+	include          = magellan.ScanAssetTypes{Values: []string{string(magellan.BMC)}}
 	disableProbing   bool
 	disableCache     bool
 	scanOutputFormat format.DataFormat
 )
-
-type scanScheme string
-
-func (value scanScheme) String() string { return string(value) }
-func (value scanScheme) Type() string   { return "scanScheme" }
-func (value *scanScheme) Set(input string) error {
-	if magellan.IsValidScanScheme(input) {
-		*value = scanScheme(input)
-		return nil
-	}
-	return fmt.Errorf("must be http or https")
-}
-
-type scanNetwork string
-
-func (value scanNetwork) String() string { return string(value) }
-func (value scanNetwork) Type() string   { return "scanNetwork" }
-func (value *scanNetwork) Set(input string) error {
-	if magellan.IsValidScanProtocol(input) {
-		*value = scanNetwork(input)
-		return nil
-	}
-	return fmt.Errorf("must be tcp, tcp4, or tcp6")
-}
-
-type scanAssetTypes struct {
-	values  []string
-	changed bool
-}
-
-func (value *scanAssetTypes) String() string { return "[" + strings.Join(value.values, ",") + "]" }
-func (value *scanAssetTypes) Type() string   { return "stringSlice" }
-func (value *scanAssetTypes) Set(input string) error {
-	items, err := csv.NewReader(strings.NewReader(input)).Read()
-	if err != nil || len(items) == 0 {
-		return fmt.Errorf("must include at least one asset type: %s or %s", magellan.BMC, magellan.PDU)
-	}
-	for _, item := range items {
-		if !magellan.IsValidScanAssetType(item) {
-			return fmt.Errorf("asset types must be %s or %s", magellan.BMC, magellan.PDU)
-		}
-	}
-	if !value.changed {
-		value.values = items
-		value.changed = true
-	} else {
-		value.values = append(value.values, items...)
-	}
-	return nil
-}
 
 // The `scan` command is usually the first step to using the CLI tool.
 // This command will perform a network scan over a subnet by supplying
@@ -234,7 +183,7 @@ See 'magellan-scan(1)' for more details. See 'magellan(1)' for a list of availab
 			Timeout:        timeout,
 			DisableProbing: disableProbing,
 			Insecure:       insecureScope.BMC(),
-			Include:        include.values,
+			Include:        include.Values,
 		})
 
 		if len(foundAssets) > 0 {

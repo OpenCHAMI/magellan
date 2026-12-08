@@ -22,6 +22,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestScanExampleIndentation(t *testing.T) {
+	for _, line := range strings.Split(ScanCmd.Example, "\n") {
+		if line != "" {
+			require.True(t, strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   "), "%q", line)
+		}
+	}
+}
+
 func TestDiscoveryCLI(t *testing.T) {
 	work := t.TempDir()
 	binary := filepath.Join(work, "magellan")

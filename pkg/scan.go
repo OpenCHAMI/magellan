@@ -2,12 +2,14 @@ package magellan
 
 import (
 	"crypto/tls"
+	"encoding/csv"
 	"fmt"
 	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,6 +52,56 @@ func IsValidScanProtocol(protocol string) bool {
 // IsValidScanAssetType reports whether the asset type is supported for scanning.
 func IsValidScanAssetType(assetType string) bool {
 	return Scanner(assetType) == BMC || Scanner(assetType) == PDU
+}
+
+type ScanScheme string
+
+func (value ScanScheme) String() string { return string(value) }
+func (value ScanScheme) Type() string   { return "scanScheme" }
+func (value *ScanScheme) Set(input string) error {
+	if IsValidScanScheme(input) {
+		*value = ScanScheme(input)
+		return nil
+	}
+	return fmt.Errorf("must be http or https")
+}
+
+type ScanNetwork string
+
+func (value ScanNetwork) String() string { return string(value) }
+func (value ScanNetwork) Type() string   { return "scanNetwork" }
+func (value *ScanNetwork) Set(input string) error {
+	if IsValidScanProtocol(input) {
+		*value = ScanNetwork(input)
+		return nil
+	}
+	return fmt.Errorf("must be tcp, tcp4, or tcp6")
+}
+
+type ScanAssetTypes struct {
+	Values  []string
+	changed bool
+}
+
+func (value *ScanAssetTypes) String() string { return "[" + strings.Join(value.Values, ",") + "]" }
+func (value *ScanAssetTypes) Type() string   { return "stringSlice" }
+func (value *ScanAssetTypes) Set(input string) error {
+	items, err := csv.NewReader(strings.NewReader(input)).Read()
+	if err != nil || len(items) == 0 {
+		return fmt.Errorf("must include at least one asset type: %s or %s", BMC, PDU)
+	}
+	for _, item := range items {
+		if !IsValidScanAssetType(item) {
+			return fmt.Errorf("asset types must be %s or %s", BMC, PDU)
+		}
+	}
+	if !value.changed {
+		value.Values = items
+		value.changed = true
+	} else {
+		value.Values = append(value.Values, items...)
+	}
+	return nil
 }
 
 func (st Scanner) String() string {

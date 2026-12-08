@@ -19,6 +19,33 @@ const (
 	timeout  = 10
 )
 
+func TestScanFlagValues(t *testing.T) {
+	scanScheme := ScanScheme(SchemeHTTPS)
+	assert.NoError(t, scanScheme.Set(SchemeHTTP))
+	assert.Equal(t, SchemeHTTP, scanScheme.String())
+	assert.Error(t, scanScheme.Set("ftp"))
+	assert.Equal(t, SchemeHTTP, scanScheme.String())
+	assert.Equal(t, "scanScheme", scanScheme.Type())
+
+	scanNetwork := ScanNetwork(ProtocolTCP)
+	assert.NoError(t, scanNetwork.Set(ProtocolTCP6))
+	assert.Equal(t, ProtocolTCP6, scanNetwork.String())
+	assert.Error(t, scanNetwork.Set("udp"))
+	assert.Equal(t, ProtocolTCP6, scanNetwork.String())
+	assert.Equal(t, "scanNetwork", scanNetwork.Type())
+
+	assetTypes := ScanAssetTypes{Values: []string{string(BMC)}}
+	assert.NoError(t, assetTypes.Set(string(PDU)))
+	assert.Equal(t, []string{string(PDU)}, assetTypes.Values)
+	assert.NoError(t, assetTypes.Set("bmcs,pdus"))
+	assert.Equal(t, []string{"pdus", "bmcs", "pdus"}, assetTypes.Values)
+	assert.Error(t, assetTypes.Set("bmcs,unknown"))
+	assert.Error(t, assetTypes.Set(""))
+	assert.Equal(t, []string{"pdus", "bmcs", "pdus"}, assetTypes.Values)
+	assert.Equal(t, "[pdus,bmcs,pdus]", assetTypes.String())
+	assert.Equal(t, "stringSlice", assetTypes.Type())
+}
+
 func TestScanValueValidation(t *testing.T) {
 	tests := []struct {
 		name     string
