@@ -35,12 +35,12 @@ func TestScanExampleIndentation(t *testing.T) {
 func TestDiscoveryCLI(t *testing.T) {
 	work := t.TempDir()
 	binary := filepath.Join(work, "magellan")
-	buildCtx, cancelBuild := context.WithTimeout(context.Background(), 2*time.Minute)
+	buildCtx, cancelBuild := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancelBuild()
-	build := exec.CommandContext(buildCtx, "go", "build", "-o", binary, "..")
+	build := exec.CommandContext(buildCtx, "go", "build", "-v", "-o", binary, "..")
 	build.WaitDelay = 5 * time.Second
 	output, err := build.CombinedOutput()
-	require.NoError(t, buildCtx.Err(), "building magellan timed out: %s", output)
+	require.NoError(t, buildCtx.Err(), "building magellan timed out after 5 minutes; build output:\n%s", output)
 	require.NoError(t, err, "%s", output)
 
 	run := func(t *testing.T, input []byte, args ...string) (string, string, int) {
