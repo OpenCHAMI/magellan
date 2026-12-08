@@ -19,6 +19,29 @@ const (
 	timeout  = 10
 )
 
+func TestScanValueValidation(t *testing.T) {
+	tests := []struct {
+		name     string
+		validate func(string) bool
+		valid    []string
+		invalid  []string
+	}{
+		{"scheme", IsValidScanScheme, []string{SchemeHTTP, SchemeHTTPS}, []string{"", "ftp", "HTTP"}},
+		{"protocol", IsValidScanProtocol, []string{ProtocolTCP, ProtocolTCP4, ProtocolTCP6}, []string{"", "udp", "TCP"}},
+		{"asset type", IsValidScanAssetType, []string{string(BMC), string(PDU)}, []string{"", "bmc", "unknown"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			for _, value := range test.valid {
+				assert.True(t, test.validate(value), "%q", value)
+			}
+			for _, value := range test.invalid {
+				assert.False(t, test.validate(value), "%q", value)
+			}
+		})
+	}
+}
+
 type ScanTestClient struct {
 	params *ScanParams
 }

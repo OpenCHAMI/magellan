@@ -30,10 +30,27 @@ type Scanner string
 const (
 	BMC          Scanner = "bmcs"
 	PDU          Scanner = "pdus"
+	SchemeHTTP           = "http"
+	SchemeHTTPS          = "https"
 	ProtocolTCP          = "tcp"
 	ProtocolTCP4         = "tcp4"
 	ProtocolTCP6         = "tcp6"
 )
+
+// IsValidScanScheme reports whether the scheme is supported for scanning.
+func IsValidScanScheme(scheme string) bool {
+	return scheme == SchemeHTTP || scheme == SchemeHTTPS
+}
+
+// IsValidScanProtocol reports whether the network protocol is supported for scanning.
+func IsValidScanProtocol(protocol string) bool {
+	return protocol == ProtocolTCP || protocol == ProtocolTCP4 || protocol == ProtocolTCP6
+}
+
+// IsValidScanAssetType reports whether the asset type is supported for scanning.
+func IsValidScanAssetType(assetType string) bool {
+	return Scanner(assetType) == BMC || Scanner(assetType) == PDU
+}
 
 func (st Scanner) String() string {
 	return string(st)

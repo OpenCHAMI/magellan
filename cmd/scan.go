@@ -21,7 +21,7 @@ import (
 )
 
 var (
-	scheme           scanScheme  = "https"
+	scheme           scanScheme  = magellan.SchemeHTTPS
 	scanProtocol     scanNetwork = magellan.ProtocolTCP
 	subnets          []string
 	subnetMask       net.IPMask
@@ -36,13 +36,11 @@ type scanScheme string
 func (value scanScheme) String() string { return string(value) }
 func (value scanScheme) Type() string   { return "scanScheme" }
 func (value *scanScheme) Set(input string) error {
-	switch input {
-	case "http", "https":
+	if magellan.IsValidScanScheme(input) {
 		*value = scanScheme(input)
 		return nil
-	default:
-		return fmt.Errorf("must be http or https")
 	}
+	return fmt.Errorf("must be http or https")
 }
 
 type scanNetwork string
@@ -50,13 +48,11 @@ type scanNetwork string
 func (value scanNetwork) String() string { return string(value) }
 func (value scanNetwork) Type() string   { return "scanNetwork" }
 func (value *scanNetwork) Set(input string) error {
-	switch input {
-	case magellan.ProtocolTCP, magellan.ProtocolTCP4, magellan.ProtocolTCP6:
+	if magellan.IsValidScanProtocol(input) {
 		*value = scanNetwork(input)
 		return nil
-	default:
-		return fmt.Errorf("must be tcp, tcp4, or tcp6")
 	}
+	return fmt.Errorf("must be tcp, tcp4, or tcp6")
 }
 
 type scanAssetTypes struct {
@@ -72,7 +68,7 @@ func (value *scanAssetTypes) Set(input string) error {
 		return fmt.Errorf("must include at least one asset type: %s or %s", magellan.BMC, magellan.PDU)
 	}
 	for _, item := range items {
-		if magellan.Scanner(item) != magellan.BMC && magellan.Scanner(item) != magellan.PDU {
+		if !magellan.IsValidScanAssetType(item) {
 			return fmt.Errorf("asset types must be %s or %s", magellan.BMC, magellan.PDU)
 		}
 	}
@@ -117,13 +113,13 @@ var ScanCmd = &cobra.Command{
   # assumes subnet without CIDR has a subnet-mask of 255.255.0.0
   magellan scan --subnet 10.0.0.0 --subnet 172.16.0.0 --subnet-mask 255.255.0.0 --cache ./assets.db
 
-	# pipe scan output to collect (use pipefail and disable collect cache fallback)
+  # pipe scan output to collect (use pipefail and disable collect cache fallback)
   magellan secrets generatekey -f key.txt
   export MASTER_KEY=$(cat key.txt)
   magellan secrets store default $username:$password -f secrets.json
-	set -o pipefail
-	magellan scan --subnet 172.18.0.0/24 --port 5000 -i -F yaml | magellan collect --cache= -i -f yaml --secrets-file secrets.json
-  
+  set -o pipefail
+  magellan scan --subnet 172.18.0.0/24 --port 5000 -i -F yaml | magellan collect --cache= -i -f yaml --secrets-file secrets.json
+
   // perform scan to find emulator BMCS by setting environment variables
   make emulator
   SCAN_SUBNET=172.18.0.0/24 SCAN_PORTS=5000 magellan scan -l info --insecure`,
@@ -180,7 +176,7 @@ See 'magellan-scan(1)' for more details. See 'magellan(1)' for a list of availab
 				host = scheme.String() + "://" + host
 			}
 			parsed, err := url.ParseRequestURI(host)
-			if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || !magellan.IsValidScanScheme(parsed.Scheme) {
 				return fmt.Errorf("invalid scan target at argument %d (use an HTTP(S) host without credentials or query parameters)", index+1)
 			}
 			if port := parsed.Port(); port != "" {
