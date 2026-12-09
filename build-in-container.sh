@@ -32,7 +32,7 @@ ${CONTAINER_CMD:-docker} run --rm -it \
         libc6-dev-arm64-cross software-properties-common
 
     # Install Go (match GitHub runner version)
-    curl -fsSL https://golang.org/dl/go1.21.5.linux-amd64.tar.gz | tar -C /usr/local -xz
+    curl -fsSL https://golang.org/dl/go1.27.5.linux-amd64.tar.gz | tar -C /usr/local -xz
     export PATH=\$PATH:/usr/local/go/bin
     go version  # Verify Go installation
 
