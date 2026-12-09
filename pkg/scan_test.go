@@ -19,6 +19,56 @@ const (
 	timeout  = 10
 )
 
+func TestScanFlagValues(t *testing.T) {
+	scanScheme := ScanScheme(SchemeHTTPS)
+	assert.NoError(t, scanScheme.Set(SchemeHTTP))
+	assert.Equal(t, SchemeHTTP, scanScheme.String())
+	assert.Error(t, scanScheme.Set("ftp"))
+	assert.Equal(t, SchemeHTTP, scanScheme.String())
+	assert.Equal(t, "scanScheme", scanScheme.Type())
+
+	scanNetwork := ScanNetwork(ProtocolTCP)
+	assert.NoError(t, scanNetwork.Set(ProtocolTCP6))
+	assert.Equal(t, ProtocolTCP6, scanNetwork.String())
+	assert.Error(t, scanNetwork.Set("udp"))
+	assert.Equal(t, ProtocolTCP6, scanNetwork.String())
+	assert.Equal(t, "scanNetwork", scanNetwork.Type())
+
+	assetTypes := ScanAssetTypes{Values: []string{string(BMC)}}
+	assert.NoError(t, assetTypes.Set(string(PDU)))
+	assert.Equal(t, []string{string(PDU)}, assetTypes.Values)
+	assert.NoError(t, assetTypes.Set("bmcs,pdus"))
+	assert.Equal(t, []string{"pdus", "bmcs", "pdus"}, assetTypes.Values)
+	assert.Error(t, assetTypes.Set("bmcs,unknown"))
+	assert.Error(t, assetTypes.Set(""))
+	assert.Equal(t, []string{"pdus", "bmcs", "pdus"}, assetTypes.Values)
+	assert.Equal(t, "[pdus,bmcs,pdus]", assetTypes.String())
+	assert.Equal(t, "stringSlice", assetTypes.Type())
+}
+
+func TestScanValueValidation(t *testing.T) {
+	tests := []struct {
+		name     string
+		validate func(string) bool
+		valid    []string
+		invalid  []string
+	}{
+		{"scheme", IsValidScanScheme, []string{SchemeHTTP, SchemeHTTPS}, []string{"", "ftp", "HTTP"}},
+		{"protocol", IsValidScanProtocol, []string{ProtocolTCP, ProtocolTCP4, ProtocolTCP6}, []string{"", "udp", "TCP"}},
+		{"asset type", IsValidScanAssetType, []string{string(BMC), string(PDU)}, []string{"", "bmc", "unknown"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			for _, value := range test.valid {
+				assert.True(t, test.validate(value), "%q", value)
+			}
+			for _, value := range test.invalid {
+				assert.False(t, test.validate(value), "%q", value)
+			}
+		})
+	}
+}
+
 type ScanTestClient struct {
 	params *ScanParams
 }
@@ -262,7 +312,7 @@ func TestScanForAssetsInputAndProbeModes(t *testing.T) {
 	assert.Equal(t, PDU, got[0].ServiceType)
 
 	got = ScanForAssets(&ScanParams{
-		TargetHosts: [][]string{{server.URL}}, Protocol: "tcp", Concurrency: 1,
+		TargetHosts: [][]string{{server.URL}}, Protocol: ProtocolTCP, Concurrency: 1,
 		Timeout: 1, DisableProbing: true,
 	})
 	assert.Len(t, got, 1)

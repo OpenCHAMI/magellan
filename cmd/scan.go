@@ -3,8 +3,11 @@ package cmd
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path"
+	"strconv"
+	"strings"
 
 	"github.com/openchami/magellan/internal/cache/sqlite"
 	"github.com/openchami/magellan/internal/format"
@@ -17,11 +20,11 @@ import (
 )
 
 var (
-	scheme           string
+	scheme           magellan.ScanScheme  = magellan.SchemeHTTPS
+	scanProtocol     magellan.ScanNetwork = magellan.ProtocolTCP
 	subnets          []string
 	subnetMask       net.IPMask
-	targetHosts      [][]string
-	include          []string
+	include          = magellan.ScanAssetTypes{Values: []string{string(magellan.BMC)}}
 	disableProbing   bool
 	disableCache     bool
 	scanOutputFormat format.DataFormat
@@ -59,12 +62,13 @@ var ScanCmd = &cobra.Command{
   # assumes subnet without CIDR has a subnet-mask of 255.255.0.0
   magellan scan --subnet 10.0.0.0 --subnet 172.16.0.0 --subnet-mask 255.255.0.0 --cache ./assets.db
 
-  # pipe 'scan' output as input for 'scan' (requires that 'collect' accept the same data format as 'scan')
+  # pipe scan output to collect (use pipefail and disable collect cache fallback)
   magellan secrets generatekey -f key.txt
   export MASTER_KEY=$(cat key.txt)
   magellan secrets store default $username:$password -f secrets.json
-  magellan scan --subnet 172.18.0.0/24 --port 5000 -i -F yaml | magellan collect -i -f yaml --secrets-file secrets.json
-  
+  set -o pipefail
+  magellan scan --subnet 172.18.0.0/24 --port 5000 -i -F yaml | magellan collect --cache= -i -f yaml --secrets-file secrets.json
+
   // perform scan to find emulator BMCS by setting environment variables
   make emulator
   SCAN_SUBNET=172.18.0.0/24 SCAN_PORTS=5000 magellan scan -l info --insecure`,
@@ -82,19 +86,28 @@ with '--port' or the default port used with each specified protocol. The default
 protocol is 'tcp' unless specified. The '--scheme' flag works similarly and the
 default value is 'https' in the host URL or with the '--protocol' flag.
 
-If the '--disable-probe' flag is used, the tool will not send another request to
+If the '--disable-probing' flag is used, the tool will not send another request to
 probe for available. Redfish and JAWS services. This is not recommended, since 
 the extra request makes the scan a bit more reliable for determining which hosts
 to collect inventory data.
 
 The output of the 'scan' can be piped as input to 'collect', but both commands 
 must use the same data format specified with '-f/--input-format' and 
-'-F/--output-format'.
+'-F/--output-format'. Use 'collect --cache=' to prevent fallback to cached
+assets if scan emits no output. For automation, use fresh output files and
+chain commands with &&; pipefail reports failure but does not stop downstream
+commands from running.
 
 See 'magellan-scan(1)' for more details. See 'magellan(1)' for a list of available environment variables.
 	`,
 
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if timeout <= 0 {
+			return fmt.Errorf("scan timeout must be positive")
+		}
+		if outputPath != "" && scanOutputFormat == "" {
+			return fmt.Errorf("scan output file requires an output format")
+		}
 		// add default ports for hosts if none are specified with flag
 		if len(ports) == 0 {
 			ports = magellan.GetDefaultPorts()
@@ -102,23 +115,40 @@ See 'magellan-scan(1)' for more details. See 'magellan(1)' for a list of availab
 		}
 
 		// format and combine flag and positional args
-		targetHosts = append(targetHosts, urlx.FormatHosts(args, ports, scheme)...)
+		for _, port := range ports {
+			if port < 1 || port > 65535 {
+				return fmt.Errorf("scan port out of range: %d", port)
+			}
+		}
+		for index, host := range args {
+			if !strings.Contains(host, "://") {
+				host = scheme.String() + "://" + host
+			}
+			parsed, err := url.ParseRequestURI(host)
+			if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || !magellan.IsValidScanScheme(parsed.Scheme) {
+				return fmt.Errorf("invalid scan target at argument %d (use an HTTP(S) host without credentials or query parameters)", index+1)
+			}
+			if port := parsed.Port(); port != "" {
+				value, err := strconv.Atoi(port)
+				if err != nil || value < 1 || value > 65535 {
+					return fmt.Errorf("invalid scan target port at argument %d", index+1)
+				}
+			}
+		}
+		targetHosts := urlx.FormatHosts(args, ports, scheme.String())
 
 		for _, subnet := range subnets {
 			// generate a slice of all hosts to scan from subnets
-			subnetHosts := magellan.GenerateHostsWithSubnet(subnet, &subnetMask, ports, scheme)
+			subnetHosts := magellan.GenerateHostsWithSubnet(subnet, &subnetMask, ports, scheme.String())
+			if len(subnetHosts) == 0 {
+				return fmt.Errorf("invalid or empty scan subnet")
+			}
 			targetHosts = append(targetHosts, subnetHosts...)
 		}
 
 		// if there are no target hosts, then there's nothing to do
-		if len(targetHosts) <= 0 {
-			log.Error().Msg("nothing to do (no valid target hosts)")
-			os.Exit(1)
-		} else {
-			if len(targetHosts[0]) <= 0 {
-				log.Error().Msg("nothing to do (no valid target hosts)")
-				os.Exit(1)
-			}
+		if len(targetHosts) == 0 {
+			return fmt.Errorf("nothing to do (no valid target hosts)")
 		}
 
 		// show the parameters going into the scan
@@ -126,7 +156,7 @@ See 'magellan-scan(1)' for more details. See 'magellan(1)' for a list of availab
 			"hosts":           "set '--log-level' to 'trace' to show",
 			"cache":           cachePath,
 			"concurrency":     concurrency,
-			"protocol":        protocol,
+			"protocol":        scanProtocol,
 			"subnets":         subnets,
 			"subnet-mask":     subnetMask.String(),
 			"cert":            cacertPath,
@@ -141,26 +171,25 @@ See 'magellan-scan(1)' for more details. See 'magellan(1)' for a list of availab
 		if concurrency <= 0 {
 			concurrency = len(targetHosts)
 		} else {
-			concurrency = mathutil.Clamp(len(targetHosts), 1, len(targetHosts))
+			concurrency = mathutil.Clamp(concurrency, 1, len(targetHosts))
 		}
 
 		// scan and store scanned data in cache
 		foundAssets := magellan.ScanForAssets(&magellan.ScanParams{
 			TargetHosts:    targetHosts,
-			Scheme:         scheme,
-			Protocol:       protocol,
+			Scheme:         scheme.String(),
+			Protocol:       scanProtocol.String(),
 			Concurrency:    concurrency,
 			Timeout:        timeout,
 			DisableProbing: disableProbing,
 			Insecure:       insecureScope.BMC(),
-			Include:        include,
+			Include:        include.Values,
 		})
 
 		if len(foundAssets) > 0 {
 			log.Trace().Any("assets", foundAssets).Msgf("found assets from scan")
 		} else {
-			log.Warn().Msg("no responsive assets found")
-			return
+			return fmt.Errorf("no responsive assets found; check network reachability, TLS, and probe settings")
 		}
 
 		if scanOutputFormat != "" {
@@ -173,22 +202,23 @@ See 'magellan-scan(1)' for more details. See 'magellan(1)' for a list of availab
 
 				output, err = format.MarshalData(foundAssets, scanOutputFormat)
 				if err != nil {
-					log.Error().Err(err).Msgf("failed to marshal output to %s", scanOutputFormat)
-					return
+					return fmt.Errorf("failed to marshal scan output: %w", err)
 				}
 				if outputPath != "" {
 					err := os.WriteFile(outputPath, output, 0644)
 					if err != nil {
-						log.Error().Err(err).Msgf("failed to write to file: %s", outputPath)
+						return fmt.Errorf("failed to write scan output: %w", err)
 					} else {
 						log.Debug().Msgf("scan results written to %s", outputPath)
 					}
 				} else {
-					fmt.Println(string(output))
+					if _, err := fmt.Fprintln(cmd.OutOrStdout(), string(output)); err != nil {
+						return fmt.Errorf("failed to write scan output: %w", err)
+					}
 				}
 
 			default:
-				log.Error().Msgf("unknown format specified: %s. Please use 'db', 'json', or 'yaml'.", scanOutputFormat)
+				return fmt.Errorf("unknown scan output format: %s", scanOutputFormat)
 			}
 		}
 
@@ -196,21 +226,22 @@ See 'magellan-scan(1)' for more details. See 'magellan(1)' for a list of availab
 		if !disableCache && cachePath != "" {
 			err := os.MkdirAll(path.Dir(cachePath), 0755)
 			if err != nil {
-				log.Error().Err(err).Msg("failed to make cache directory")
+				return fmt.Errorf("failed to make cache directory: %w", err)
 			}
 			err = sqlite.InsertScannedAssets(cachePath, foundAssets...)
 			if err != nil {
-				log.Error().Err(err).Msg("failed to write scanned assets to cache")
+				return fmt.Errorf("failed to write scanned assets to cache: %w", err)
 			}
 			log.Debug().Str("path", cachePath).Msg("saved assets to cache")
 		}
+		return nil
 	},
 }
 
 func init() {
 	ScanCmd.Flags().IntSliceVar(&ports, "port", nil, "Adds additional ports to scan for each host with unspecified ports.")
-	ScanCmd.Flags().StringVar(&scheme, "scheme", "https", "Set the default scheme to use if not specified in host URI.")
-	ScanCmd.Flags().StringVar(&protocol, "protocol", "tcp", "Set the default protocol to use in scan.")
+	ScanCmd.Flags().Var(&scheme, "scheme", "Set the default scheme to use if not specified in host URI.")
+	ScanCmd.Flags().Var(&scanProtocol, "protocol", "Set the default protocol to use in scan.")
 	ScanCmd.Flags().StringSliceVar(&subnets, "subnet", nil, "Add additional hosts from specified subnets to scan.")
 	ScanCmd.Flags().IPMaskVar(&subnetMask, "subnet-mask", net.IPv4Mask(255, 255, 255, 0), "Set the default subnet mask to use for with all subnets not using CIDR notation.")
 	ScanCmd.Flags().BoolVar(&disableProbing, "disable-probing", false, "Disable probing found assets for Redfish service(s) running on BMC nodes.")
@@ -218,7 +249,7 @@ func init() {
 	registerInsecureFlag(ScanCmd, "Skip TLS certificate verification during probe.")
 	ScanCmd.Flags().VarP(&scanOutputFormat, "output-format", "F", "Sets the output format (json, yaml).")
 	ScanCmd.Flags().StringVarP(&outputPath, "output", "o", "", "Sets the output file path (for json/yaml formats).")
-	ScanCmd.Flags().StringSliceVar(&include, "include", []string{"bmcs"}, "Asset types to scan for (bmcs, pdus).")
+	ScanCmd.Flags().Var(&include, "include", "Asset types to scan for (bmcs, pdus).")
 
 	rootCmd.AddCommand(ScanCmd)
 }
