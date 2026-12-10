@@ -47,7 +47,7 @@ func RotateStoredAccount(endpoint, accountID, newPassword string, store secrets.
 		return fmt.Errorf("could not persist rotation intent; BMC was not changed: %w", err)
 	}
 	if err := patchAccountPassword(endpoint, accountID, creds, newPassword, insecure, caCert, timeout); err != nil {
-		return fmt.Errorf("Redfish password PATCH returned an error; the BMC may still have applied the change. A pending rotation was saved at %s. Do not retry blindly; run 'magellan settings recover-rotation %s' to check which password works. If recovery cannot determine the active password, use independent administrator access: %w", endpoint, endpoint, err)
+		return fmt.Errorf("redfish password PATCH returned an error; the BMC may still have applied the change. A pending rotation was saved at %s. Do not retry blindly; run 'magellan settings recover-rotation %s' to check which password works. If recovery cannot determine the active password, use independent administrator access: %w", endpoint, endpoint, err)
 	}
 	if err := verifyAccountCredential(endpoint, accountID, creds.Username, newPassword, insecure, caCert, timeout); err != nil {
 		return fmt.Errorf("BMC may have changed; new credential verification failed. Pending rotation remains at %s; Do not retry blindly; run 'magellan settings recover-rotation %s'. If recovery cannot determine the active password, use independent administrator access: %w", endpoint, endpoint, err)
