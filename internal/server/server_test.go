@@ -505,7 +505,11 @@ func TestAccountRotationEndpointUsesSecretIDOverHTTPS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			t.Errorf("close response body: %v", err)
+		}
+	}()
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("rotation status = %d, want 200", response.StatusCode)
 	}
@@ -546,7 +550,11 @@ func TestAccountRotationEndpointRejectsPlaintextPassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			t.Errorf("close response body: %v", err)
+		}
+	}()
 	if response.StatusCode != http.StatusBadRequest {
 		t.Fatalf("plaintext password body status = %d, want 400", response.StatusCode)
 	}
@@ -575,7 +583,11 @@ func TestAccountRotationRecoveryEndpointUsesTLSAndBearer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			t.Errorf("close response body: %v", err)
+		}
+	}()
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("recovery status = %d, want 200", response.StatusCode)
 	}
