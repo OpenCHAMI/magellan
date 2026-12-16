@@ -65,7 +65,7 @@ func (s *Server) handleAccountRotation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "replacement credential has an empty password")
 		return
 	}
-	if err := bmc.RotateStoredAccount(endpoint, req.AccountID, replacement.Password, s.svc.Secrets, s.svc.Insecure, ""); err != nil {
+	if err := bmc.RotateStoredAccount(endpoint, req.AccountID, replacement.Password, s.svc.Secrets, s.svc.Insecure, "", s.cfg.RequestTimeout); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -91,7 +91,7 @@ func (s *Server) handleAccountRotationRecovery(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := bmc.RecoverStoredAccountRotation(endpoint, s.svc.Secrets, s.svc.Insecure, ""); err != nil {
+	if err := bmc.RecoverStoredAccountRotation(endpoint, s.svc.Secrets, s.svc.Insecure, "", s.cfg.RequestTimeout); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
