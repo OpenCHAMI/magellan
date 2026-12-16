@@ -25,9 +25,10 @@ var rotateAccountCmd = &cobra.Command{
 	Long: `Change the account matching the stored login username using a replacement
 password from MAGELLAN_NEW_PASSWORD, or from Magellan's local encrypted secrets
 file when that environment variable is unset. The updated BMC credential is
-saved to the selected --secrets-backend. There is no automatic recovery or
-concurrent-writer protection. Use only a recoverable lab account with
-independent administrator access available before rotating.`,
+saved to the selected --secrets-backend. A process-local lock prevents
+concurrent rotations in this process only; separate Magellan processes are not
+coordinated. Use only a recoverable lab account with independent administrator
+access available before rotating.`,
 	Args: cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		endpoint, err := bmc.SettingsEndpoint(args[0])
@@ -38,7 +39,7 @@ independent administrator access available before rotating.`,
 		if err != nil {
 			return err
 		}
-		store, err := openSecretStore(bmc.SettingsSecretsFile)
+		store, err := openSecretStore(secretsCommandFile)
 		if err != nil {
 			return err
 		}
@@ -64,16 +65,23 @@ var recoverAccountRotationCmd = &cobra.Command{
 it as the active credential. If only the previous password works, retry the
 Redfish PATCH, verify the new password, and save it. If neither password works,
 the pending record is retained for recovery through an independent BMC admin
-account. Only one rotation writer per BMC is supported at a time.`,
+account. Only one rotation writer per BMC process is supported at a time.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		endpoint, err := bmc.SettingsEndpoint(args[0])
 		if err != nil {
 			return err
 		}
-		store, err := openSecretStore(bmc.SettingsSecretsFile)
+		store, err := openSecretStore(secretsCommandFile)
 		if err != nil {
 			return err
+		}
+		if closer, ok := store.(interface{ Close() error }); ok {
+			defer func() {
+				if err := closer.Close(); err != nil {
+					log.Warn().Err(err).Msg("failed to close credential store")
+				}
+			}()
 		}
 		if err := bmc.RecoverStoredAccountRotation(endpoint, store, insecureScope.BMC(), cacertPath, time.Duration(timeout)*time.Second); err != nil {
 			return err
@@ -86,15 +94,6 @@ account. Only one rotation writer per BMC is supported at a time.`,
 func init() {
 	rotateAccountCmd.Flags().StringVar(&rotationPasswordSecretID, "new-password-secret-id", "", "Fallback ID of replacement credential in local encrypted store when MAGELLAN_NEW_PASSWORD is unset")
 	rotateAccountCmd.Flags().StringVar(&rotationSecretsFile, "new-password-secrets-file", "secrets.json", "Local encrypted secrets file for replacement credential fallback")
-	rotateAccountCmd.Flags().StringVar(&bmc.SettingsSecretsFile, "secrets-file", "secrets.json", "Local secrets file for the selected destination backend")
-	rotateAccountCmd.Flags().StringVar(&cacertPath, "cacert", "", "CA certificate bundle")
-	registerInsecureFlag(rotateAccountCmd, "Skip TLS verification for the selected scope (lab only).")
-	SettingsCmd.AddCommand(rotateAccountCmd)
-
-	recoverAccountRotationCmd.Flags().StringVar(&bmc.SettingsSecretsFile, "secrets-file", "secrets.json", "Local secrets file for the selected destination backend")
-	recoverAccountRotationCmd.Flags().StringVar(&cacertPath, "cacert", "", "CA certificate bundle")
-	registerInsecureFlag(recoverAccountRotationCmd, "Skip TLS verification for the selected scope (lab only).")
-	SettingsCmd.AddCommand(recoverAccountRotationCmd)
 }
 
 func readLocalRotationPassword(filename, secretID string) (string, error) {

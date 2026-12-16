@@ -9,6 +9,8 @@ magellan-secrets - Manage BMC credentials in a local file or secret manager
 magellan secrets generatekey++
 magellan secrets list [OPTIONS]++
 magellan secrets remove [OPTIONS] _secret_id_...++
+magellan secrets rotate-account <bmc> <account-id> [OPTIONS]++
+magellan secrets recover-rotation <bmc> [OPTIONS]++
 magellan secrets retrieve [OPTIONS] _secret_id_++
 magellan secrets store [OPTIONS] _secret_id_ _data_
 
@@ -41,6 +43,11 @@ export BAO_ADDR=https://bao.example.com:8200++
 export BAO_TOKEN=$bao_token++
 magellan secrets --secrets-backend bao store $bmc_host $bmc_creds++
 magellan secrets --secrets-backend bao list
+
+// rotate and recover a BMC account password++
+MAGELLAN_NEW_PASSWORD="$new_bmc_password" magellan --secrets-backend bao \\
+	secrets rotate-account 172.24.0.3 2++
+magellan --secrets-backend bao secrets recover-rotation 172.24.0.3
 
 # FLAGS
 
@@ -86,8 +93,8 @@ Use *--insecure=secrets* to skip TLS verification for the connection to the
 secret manager; this does not affect BMC connections (see *--insecure* in
 *magellan*(1)).
 
-The *--cacert* and long-form *--insecure* flags are inherited by *store*,
-*retrieve*, *list*, and *remove*. Bare *--insecure* selects _bmc_ and does not
+The *--cacert* and long-form *--insecure* flags are inherited by all *secrets*
+commands, including rotation and recovery. Bare *--insecure* selects _bmc_ and does not
 disable secret-manager verification. The *store -i* shorthand remains reserved
 for *--input-file*.
 
@@ -114,7 +121,7 @@ Identical to _bao_, using HashiCorp Vault and the *VAULT_ADDR*, *VAULT_TOKEN*,
 
 # COMMANDS
 
-Manage, list, retrieve, remove, and store BMC credentials.
+Manage, list, retrieve, remove, store, rotate, and recover BMC credentials.
 
 ## generatekey
 
@@ -137,6 +144,35 @@ Remove secrets by IDs from the configured secret store (see *BACKENDS*; _--file_
 The format of this command is:
 
 *remove* [--file _path_] _secret_id_
+
+## rotate-account
+
+Change the password for the account matching the current stored BMC username.
+The replacement password is read from *MAGELLAN_NEW_PASSWORD*, or from a local
+encrypted secret selected with *--new-password-secret-id*. After verification,
+the updated credential is written to the selected backend. The current
+credential must be stored under the exact BMC endpoint. The global *--timeout*
+bounds each Redfish request and must be positive.
+
+The replacement-password source file is selected independently with
+*--new-password-secrets-file*. The destination local store uses the inherited
+*--file* option; remote backends ignore that option.
+
+## recover-rotation
+
+Resume a pending rotation. If the proposed password authenticates, finalize the
+credential entry. If only the previous password authenticates, retry the
+Redfish PATCH, verify the proposed credential, and finalize it. Inconclusive
+verification or rejection of both credentials leaves the pending record intact
+and does not send another password PATCH.
+
+If finalization returns an error, the stored state is uncertain. Inspect the
+stored credential before attempting another rotation. If a pending record
+remains, retain the replacement password and run *recover-rotation*.
+
+Run only one rotation writer per BMC at a time. The process-local lock does not
+coordinate separate Magellan processes, including daemon requests and CLI
+invocations.
 
 ## retrieve
 
