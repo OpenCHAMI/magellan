@@ -348,8 +348,11 @@ func init() {
 		secretsRetrieveCmd,
 		secretsListCmd,
 		secretsRemoveCmd,
+		rotateAccountCmd,
+		recoverAccountRotationCmd,
 	)
-
+	registerInsecureFlag(rotateAccountCmd, "Skip BMC TLS verification (lab only).")
+	registerInsecureFlag(recoverAccountRotationCmd, "Skip BMC TLS verification (lab only).")
 	rootCmd.AddCommand(secretsCmd)
 
 }

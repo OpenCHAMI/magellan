@@ -2,15 +2,19 @@ package bmc
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"strings"
+	"net/http"
 	"sync"
 	"time"
 
 	"github.com/openchami/magellan/pkg/secrets"
+	"github.com/stmcginnis/gofish/schemas"
 )
 
 var accountRotationMu sync.Mutex
+
+var errAuthenticationRejected = errors.New("BMC authentication rejected")
 
 // RotateStoredAccount changes the stored login account's password and saves it
 // only after a fresh authenticated account read succeeds. A pending rotation
@@ -33,7 +37,7 @@ func RotateStoredAccount(endpoint, accountID, newPassword string, store secrets.
 		return fmt.Errorf("read exact BMC credential entry (no default fallback): %w", err)
 	}
 	if record.Pending != nil {
-		return fmt.Errorf("a rotation is already pending for BMC %s; run 'magellan settings recover-rotation %s' before starting another", endpoint, endpoint)
+		return fmt.Errorf("a rotation is already pending for BMC %s; run 'magellan secrets recover-rotation %s' before starting another", endpoint, endpoint)
 	}
 	creds := record.BMCCredentials
 	if creds.Username == "" || creds.Password == "" || creds.Password == newPassword {
@@ -47,13 +51,13 @@ func RotateStoredAccount(endpoint, accountID, newPassword string, store secrets.
 		return fmt.Errorf("could not persist rotation intent; BMC was not changed: %w", err)
 	}
 	if err := patchAccountPassword(endpoint, accountID, creds, newPassword, insecure, caCert, timeout); err != nil {
-		return fmt.Errorf("redfish password PATCH returned an error; the BMC may still have applied the change. A pending rotation was saved at %s. Do not retry blindly; run 'magellan settings recover-rotation %s' to check which password works. If recovery cannot determine the active password, use independent administrator access: %w", endpoint, endpoint, err)
+		return fmt.Errorf("redfish password PATCH returned an error; the BMC may still have applied the change. A pending rotation was saved at %s. Do not retry blindly; run 'magellan secrets recover-rotation %s' to check which password works. If recovery cannot determine the active password, use independent administrator access: %w", endpoint, endpoint, err)
 	}
 	if err := verifyAccountCredential(endpoint, accountID, creds.Username, newPassword, insecure, caCert, timeout); err != nil {
-		return fmt.Errorf("BMC may have changed; new credential verification failed. Pending rotation remains at %s; Do not retry blindly; run 'magellan settings recover-rotation %s'. If recovery cannot determine the active password, use independent administrator access: %w", endpoint, endpoint, err)
+		return fmt.Errorf("BMC may have changed; new credential verification failed. Pending rotation remains at %s. Do not retry blindly; run 'magellan secrets recover-rotation %s'. If recovery cannot determine the active password, use independent administrator access: %w", endpoint, endpoint, err)
 	}
 	if err := finalizeAccountRotation(store, endpoint, record); err != nil {
-		return fmt.Errorf("BMC password is verified, but credential-store finalization failed and the store write may have succeeded. Do not retry blindly; the pending rotation remains at %s. Keep the retained replacement password and run 'magellan settings recover-rotation %s'; use independent administrator access if recovery cannot determine the active password: %w", endpoint, endpoint, err)
+		return fmt.Errorf("BMC password is verified, but credential-store finalization failed and the stored state is uncertain. Check the stored credential before attempting another rotation. If a pending rotation remains, retain the replacement password and run 'magellan secrets recover-rotation %s'; use independent administrator access if recovery cannot determine the active password: %w", endpoint, err)
 	}
 	return nil
 }
@@ -114,6 +118,21 @@ func verifyAccountCredential(endpoint, accountID, username, password string, ins
 		return err
 	}
 	defer client.Logout()
+	root, err := redfishResource(client, "")
+	if err != nil {
+		return err
+	}
+	accountServicePath := redfishLink(root, "AccountService")
+	if accountServicePath == "" {
+		return fmt.Errorf("service root does not expose an AccountService")
+	}
+	if _, err := redfishResource(client, accountServicePath); err != nil {
+		var responseError *schemas.Error
+		if errors.As(err, &responseError) && responseError.HTTPReturnedStatusCode == http.StatusUnauthorized {
+			return fmt.Errorf("%w: %v", errAuthenticationRejected, err)
+		}
+		return err
+	}
 	account, err := ResolveCategoryItem(client, "Accounts", accountID)
 	if err != nil {
 		return err
@@ -157,7 +176,7 @@ func RecoverStoredAccountRotation(endpoint string, store secrets.SecretStore, in
 	}
 	if err := verifyAccountCredential(endpoint, record.Pending.AccountID, record.Username, record.Pending.NewPassword, insecure, caCert, timeout); err == nil {
 		if err := finalizeAccountRotation(store, endpoint, record); err != nil {
-			return fmt.Errorf("new BMC password works but storing it failed; pending rotation remains: %w", err)
+			return fmt.Errorf("new BMC password works, but credential-store finalization returned an error and the stored state is uncertain. Check the stored credential before attempting another rotation: %w", err)
 		}
 		return nil
 	} else if !isCredentialRejected(err) {
@@ -175,7 +194,7 @@ func RecoverStoredAccountRotation(endpoint string, store secrets.SecretStore, in
 	if err := patchAccountPassword(endpoint, record.Pending.AccountID, current, record.Pending.NewPassword, insecure, caCert, timeout); err != nil {
 		if verifyErr := verifyAccountCredential(endpoint, record.Pending.AccountID, record.Username, record.Pending.NewPassword, insecure, caCert, timeout); verifyErr == nil {
 			if commitErr := finalizeAccountRotation(store, endpoint, record); commitErr != nil {
-				return fmt.Errorf("new BMC password works after ambiguous PATCH but storing it failed; pending rotation remains: %w", commitErr)
+				return fmt.Errorf("new BMC password works after ambiguous PATCH, but credential-store finalization returned an error and the stored state is uncertain. Check the stored credential before attempting another rotation: %w", commitErr)
 			}
 			return nil
 		}
@@ -185,15 +204,11 @@ func RecoverStoredAccountRotation(endpoint string, store secrets.SecretStore, in
 		return fmt.Errorf("retry PATCH returned but new credential verification failed; pending rotation remains: %w", err)
 	}
 	if err := finalizeAccountRotation(store, endpoint, record); err != nil {
-		return fmt.Errorf("new BMC password works but storing it failed; pending rotation remains: %w", err)
+		return fmt.Errorf("new BMC password works, but credential-store finalization returned an error and the stored state is uncertain. Check the stored credential before attempting another rotation: %w", err)
 	}
 	return nil
 }
 
 func isCredentialRejected(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := err.Error()
-	return strings.Contains(message, "authentication failed") || strings.Contains(message, "401:") || strings.Contains(strings.ToLower(message), "unauthorized")
+	return errors.Is(err, errAuthenticationRejected)
 }

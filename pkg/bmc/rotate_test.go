@@ -77,17 +77,20 @@ func (s *rotateTestStore) value(id string) string {
 }
 
 type rotateRedfishFixture struct {
-	mu                 sync.Mutex
-	username           string
-	password           string
-	accountUsername    string
-	patchStatus        int
-	applyBeforeError   bool
-	timeoutPatch       bool
-	rejectReplacement  bool
-	passwordChanged    bool
-	patchCount         int
-	patchApplyThenFail bool
+	mu                              sync.Mutex
+	username                        string
+	password                        string
+	accountUsername                 string
+	patchStatus                     int
+	applyBeforeError                bool
+	timeoutPatch                    bool
+	rejectReplacement               bool
+	accountServiceFailurePassword   string
+	accountServiceStatus            int
+	accountReadUnauthorizedPassword string
+	passwordChanged                 bool
+	patchCount                      int
+	patchApplyThenFail              bool
 }
 
 func (f *rotateRedfishFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -98,10 +101,21 @@ func (f *rotateRedfishFixture) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	if requiresAuth && f.rejectReplacement && f.passwordChanged && password == f.password {
 		validCredential = false
 	}
+	accountServiceStatus := f.accountServiceStatus
+	accountServiceFailurePassword := f.accountServiceFailurePassword
+	accountReadUnauthorizedPassword := f.accountReadUnauthorizedPassword
 	f.mu.Unlock()
+	if r.URL.Path == "/redfish/v1/AccountService" && password == accountServiceFailurePassword && accountServiceStatus != 0 {
+		http.Error(w, "injected AccountService failure", accountServiceStatus)
+		return
+	}
 	if !validCredential {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Redfish"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if r.URL.Path == "/redfish/v1/AccountService/Accounts/2" && r.Method == http.MethodGet && password == accountReadUnauthorizedPassword {
+		http.Error(w, "injected account-read authorization failure", http.StatusUnauthorized)
 		return
 	}
 
@@ -327,6 +341,47 @@ func TestRecoverStoredAccountRotationRetainsPendingWhenNeitherPasswordWorks(t *t
 	require.Zero(t, fixture.patchCount)
 }
 
+func TestRecoverStoredAccountRotationDoesNotPatchAfterInconclusiveServiceRootFailure(t *testing.T) {
+	server, fixture := newRotateRedfishFixture(t)
+	fixture.accountServiceFailurePassword = "new-password"
+	fixture.accountServiceStatus = http.StatusServiceUnavailable
+	store := newRotateTestStore()
+	store.values[server.URL] = `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`
+
+	err := RecoverStoredAccountRotation(server.URL, store, false, "", time.Second)
+	require.ErrorContains(t, err, "could not determine whether pending BMC password works")
+	require.Zero(t, fixture.patchCount)
+	require.JSONEq(t, `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`, store.value(server.URL))
+}
+
+func TestRecoverStoredAccountRotationDoesNotPatchAfterLaterAccountReadUnauthorized(t *testing.T) {
+	server, fixture := newRotateRedfishFixture(t)
+	fixture.password = "new-password"
+	fixture.accountReadUnauthorizedPassword = "new-password"
+	store := newRotateTestStore()
+	store.values[server.URL] = `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`
+
+	err := RecoverStoredAccountRotation(server.URL, store, false, "", time.Second)
+	require.ErrorContains(t, err, "could not determine whether pending BMC password works")
+	require.Zero(t, fixture.patchCount)
+	require.JSONEq(t, `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`, store.value(server.URL))
+}
+
+func TestGetBMCCredentialsUsesActivePasswordForLegacyAndPendingRecords(t *testing.T) {
+	store := newRotateTestStore()
+	store.values["https://legacy.example"] = `{"username":"test_user","password":"legacy-password"}`
+	store.values["https://pending.example"] = `{"username":"test_user","password":"active-password","pending_rotation":{"account_id":"2","new_password":"proposed-password"}}`
+
+	for endpoint, wantPassword := range map[string]string{
+		"https://legacy.example":  "legacy-password",
+		"https://pending.example": "active-password",
+	} {
+		credentials, err := GetBMCCredentials(store, endpoint)
+		require.NoError(t, err)
+		require.Equal(t, wantPassword, credentials.Password)
+	}
+}
+
 func TestRotateStoredAccountReportsAmbiguousStoreWrite(t *testing.T) {
 	server, fixture := newRotateRedfishFixture(t)
 	store := newRotateTestStore()
@@ -336,8 +391,8 @@ func TestRotateStoredAccountReportsAmbiguousStoreWrite(t *testing.T) {
 	store.failWriteAt = 2
 
 	err := RotateStoredAccount(server.URL, "2", "new-password", store, false, "", time.Second)
-	require.ErrorContains(t, err, "store write may have succeeded")
-	require.ErrorContains(t, err, "Do not retry blindly")
+	require.ErrorContains(t, err, "stored state is uncertain")
+	require.ErrorContains(t, err, "Check the stored credential before attempting another rotation")
 	require.ErrorContains(t, err, "independent administrator access")
 	require.Equal(t, "new-password", fixture.password)
 	require.JSONEq(t, `{"username":"test_user","password":"new-password"}`, store.value(server.URL))
@@ -400,8 +455,8 @@ func TestRotateStoredAccountReportsOpenBaoWriteFailureAfterBMCChange(t *testing.
 
 	err = RotateStoredAccount(bmcServer.URL, "2", "new-password", store, false, "", time.Second)
 	require.ErrorContains(t, err, "credential-store finalization failed")
-	require.ErrorContains(t, err, "retained replacement password")
-	require.ErrorContains(t, err, "store write may have succeeded")
+	require.ErrorContains(t, err, "stored state is uncertain")
+	require.ErrorContains(t, err, "Check the stored credential before attempting another rotation")
 	require.ErrorContains(t, err, "independent administrator access")
 	require.ErrorContains(t, err, "permission denied")
 	require.Equal(t, "new-password", fixture.password)

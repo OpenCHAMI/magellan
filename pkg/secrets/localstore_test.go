@@ -2,10 +2,13 @@ package secrets
 
 import (
 	"encoding/hex"
+	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/rs/zerolog/log"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNewLocalSecretStore(t *testing.T) {
@@ -115,6 +118,32 @@ func TestStoreAndGetSecretJSON(t *testing.T) {
 	if retrieved != jsonSecret {
 		t.Errorf("Expected %s, got %s", jsonSecret, retrieved)
 	}
+}
+
+func TestLocalStoreWriteFailurePreservesPendingRecordForFreshStore(t *testing.T) {
+	masterKey, err := GenerateMasterKey()
+	require.NoError(t, err)
+	filename := filepath.Join(t.TempDir(), "secrets.json")
+	store, err := NewLocalSecretStore(masterKey, filename, true)
+	require.NoError(t, err)
+	endpoint := "https://bmc.example"
+	pending := `{"username":"operator","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`
+	require.NoError(t, store.StoreSecretByID(endpoint, pending))
+
+	store.saveFile = func(string, map[string]string) error {
+		return errors.New("injected write failure")
+	}
+	err = store.StoreSecretByID(endpoint, `{"username":"operator","password":"new-password"}`)
+	require.ErrorContains(t, err, "injected write failure")
+	storedInMemory, err := store.GetSecretByID(endpoint)
+	require.NoError(t, err)
+	require.JSONEq(t, pending, storedInMemory)
+
+	freshStore, err := NewLocalSecretStore(masterKey, filename, false)
+	require.NoError(t, err)
+	storedOnDisk, err := freshStore.GetSecretByID(endpoint)
+	require.NoError(t, err)
+	require.JSONEq(t, pending, storedOnDisk)
 }
 
 func TestListSecrets(t *testing.T) {

@@ -820,9 +820,9 @@ The `get` and `set` commands support a direct BMC address (IP or hostname) as th
 
 #### Rotating a BMC Account Password
 
-`settings rotate-account` reads the replacement password from `MAGELLAN_NEW_PASSWORD` by default, independently of the backend used for the current BMC credential. If that variable is unset, it can read a replacement credential from Magellan's local encrypted secrets file using `--new-password-secret-id`. After the BMC change is verified, Magellan updates the current credential in the selected backend (`local`, `bao`, or `vault`).
+`secrets rotate-account` reads the replacement password from `MAGELLAN_NEW_PASSWORD` by default, independently of the backend used for the current BMC credential. If that variable is unset, it can read a replacement credential from Magellan's local encrypted secrets file using `--new-password-secret-id`. After the BMC change is verified, Magellan updates the current credential in the selected backend (`local`, `bao`, or `vault`).
 
-The current credential must be stored under the exact BMC endpoint, including any explicitly specified port. The global `--timeout` bounds each Redfish request and must be positive. Before testing on hardware, ensure independent administrator access is available and retain the replacement password independently. A failed store write may itself have succeeded; verify the stored credential before repairing it.
+The current credential must be stored under the exact BMC endpoint, including any explicitly specified port. The global `--timeout` bounds each Redfish request and must be positive. Before testing on hardware, ensure independent administrator access is available and retain the replacement password independently. If credential-store finalization returns an error, the stored state is uncertain. Check the stored credential before attempting another rotation; if a pending record remains, use `secrets recover-rotation`.
 
 For example, rotate while using OpenBao for the current BMC credential. Read the new password without echo, then pass it only in the environment of the Magellan process:
 
@@ -830,31 +830,32 @@ For example, rotate while using OpenBao for the current BMC credential. Read the
 read -r -s -p 'New BMC password: ' new_bmc_password
 printf '\n'
 MAGELLAN_NEW_PASSWORD="$new_bmc_password" \
-  magellan --secrets-backend bao settings rotate-account 172.24.0.3 2
+  magellan --secrets-backend bao secrets rotate-account 172.24.0.3 2
 unset new_bmc_password
 ```
 
 Environment variables are inherited by child processes and may be visible to
 privileged local users while Magellan is running. For workflows that prefer
 encrypted-at-rest replacement input, leave `MAGELLAN_NEW_PASSWORD` unset and use
-`--new-password-secret-id` with `--new-password-secrets-file`; the entry uses
-the normal credential JSON shape and its `password` field is used.
+`--new-password-secret-id` with `--new-password-secrets-file`; the entry uses the
+normal credential JSON shape and its `password` field is used.
 
 If the Redfish PATCH returns an error or times out, the BMC may still have
 applied the change even though Magellan received no definitive response. The
 pending rotation record keeps both the previous and proposed credential in the
-selected store. Do not retry `rotate-account` blindly; run `settings
+selected store. Do not retry `secrets rotate-account` blindly; run `secrets
 recover-rotation <bmc>` instead. Recovery commits the new credential if it
 authenticates, or retries the PATCH if only the previous credential
 authenticates. If neither works, the pending record remains and independent
-administrator access is required to inspect or reset the account. The same
-command can finish committing the credential after a store-write failure.
+administrator access is required to inspect or reset the account. After a
+store-write error, inspect the stored state first; recovery is appropriate only
+if the pending record remains.
 
-Run only one rotation writer per BMC at a time. This implementation serializes
-rotation commands within one Magellan process, but separate Magellan processes
-are not coordinated. Daemon support and cross-process locking are follow-up work.
+Run only one rotation writer per BMC at a time. The process-local lock does not
+coordinate separate Magellan processes, including daemon requests and CLI
+invocations.
 
-See `magellan-settings(1)` for more details.
+See `magellan-secrets(1)` for more details.
 
 ### Daemon Mode
 
@@ -896,6 +897,24 @@ token=$(tokensmith --duration 1h)
 curl -H "Authorization: Bearer $token" \
      "https://localhost:8500/v1/power?bmc=https://172.16.0.10&system=Node0"
 ```
+
+Account rotation is also available through the daemon when both TLS
+certificates and `--auth-token` are configured. These endpoints require an
+HTTPS request and a bearer token. Rotation requests identify a replacement
+credential already in the daemon's configured secret store; they never send a
+password in the HTTP body:
+
+```bash
+curl --fail --show-error --cacert ca.pem \
+  -H "Authorization: Bearer $token" \
+  -H 'Content-Type: application/json' \
+  https://localhost:8500/v1/accounts/rotate \
+  -d '{"bmc":"https://172.24.0.3","accountId":"2","replacementSecretId":"next-test-password"}'
+```
+
+To resume an interrupted rotation, call `POST /v1/accounts/recover-rotation`
+over HTTPS with the same bearer token and `{"bmc":"https://172.24.0.3"}`.
+See `magellan-serve(1)` for request fields and response behavior.
 
 ### Running with Docker
 
