@@ -24,6 +24,8 @@ type rotateTestStore struct {
 	values           map[string]string
 	writeErr         error
 	writeBeforeError bool
+	writeCount       int
+	failWriteAt      int
 }
 
 func (s *rotateTestStore) GetSecretByID(id string) (string, error) {
@@ -39,11 +41,16 @@ func (s *rotateTestStore) GetSecretByID(id string) (string, error) {
 func (s *rotateTestStore) StoreSecretByID(id, value string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.writeErr != nil && !s.writeBeforeError {
+	s.writeCount++
+	failWrite := s.writeErr != nil && (s.failWriteAt == 0 || s.writeCount == s.failWriteAt)
+	if failWrite && !s.writeBeforeError {
 		return s.writeErr
 	}
 	s.values[id] = value
-	return s.writeErr
+	if failWrite {
+		return s.writeErr
+	}
+	return nil
 }
 
 func (s *rotateTestStore) ListSecrets() (map[string]string, error) {
@@ -70,16 +77,20 @@ func (s *rotateTestStore) value(id string) string {
 }
 
 type rotateRedfishFixture struct {
-	mu                sync.Mutex
-	username          string
-	password          string
-	accountUsername   string
-	patchStatus       int
-	applyBeforeError  bool
-	timeoutPatch      bool
-	rejectReplacement bool
-	passwordChanged   bool
-	patchCount        int
+	mu                              sync.Mutex
+	username                        string
+	password                        string
+	accountUsername                 string
+	patchStatus                     int
+	applyBeforeError                bool
+	timeoutPatch                    bool
+	rejectReplacement               bool
+	accountServiceFailurePassword   string
+	accountServiceStatus            int
+	accountReadUnauthorizedPassword string
+	passwordChanged                 bool
+	patchCount                      int
+	patchApplyThenFail              bool
 }
 
 func (f *rotateRedfishFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -90,10 +101,21 @@ func (f *rotateRedfishFixture) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	if requiresAuth && f.rejectReplacement && f.passwordChanged && password == f.password {
 		validCredential = false
 	}
+	accountServiceStatus := f.accountServiceStatus
+	accountServiceFailurePassword := f.accountServiceFailurePassword
+	accountReadUnauthorizedPassword := f.accountReadUnauthorizedPassword
 	f.mu.Unlock()
+	if r.URL.Path == "/redfish/v1/AccountService" && password == accountServiceFailurePassword && accountServiceStatus != 0 {
+		http.Error(w, "injected AccountService failure", accountServiceStatus)
+		return
+	}
 	if !validCredential {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Redfish"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if r.URL.Path == "/redfish/v1/AccountService/Accounts/2" && r.Method == http.MethodGet && password == accountReadUnauthorizedPassword {
+		http.Error(w, "injected account-read authorization failure", http.StatusUnauthorized)
 		return
 	}
 
@@ -123,7 +145,7 @@ func (f *rotateRedfishFixture) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		}
 		f.mu.Lock()
 		f.patchCount++
-		if f.patchStatus == 0 || f.applyBeforeError {
+		if f.patchStatus == 0 || f.applyBeforeError || f.patchApplyThenFail {
 			f.password = payload["Password"]
 			f.passwordChanged = true
 		}
@@ -197,6 +219,19 @@ func TestRotateStoredAccountReportsPATCHFailureWithoutChangingStore(t *testing.T
 	require.ErrorContains(t, err, "BMC may still have applied the change")
 	require.ErrorContains(t, err, "Do not retry blindly")
 	require.Equal(t, "old-password", fixture.password)
+	require.JSONEq(t, `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`, store.value(server.URL))
+}
+
+func TestRotateStoredAccountDoesNotPatchWhenIntentWriteFails(t *testing.T) {
+	server, fixture := newRotateRedfishFixture(t)
+	store := newRotateTestStore()
+	store.values[server.URL] = `{"username":"test_user","password":"old-password"}`
+	store.writeErr = errors.New("injected intent write failure")
+
+	err := RotateStoredAccount(server.URL, "2", "new-password", store, false, "", time.Second)
+	require.ErrorContains(t, err, "could not persist rotation intent")
+	require.Equal(t, "old-password", fixture.password)
+	require.Zero(t, fixture.patchCount)
 	require.JSONEq(t, `{"username":"test_user","password":"old-password"}`, store.value(server.URL))
 }
 
@@ -213,7 +248,7 @@ func TestRotateStoredAccountReportsPATCHFailureAfterBMCChange(t *testing.T) {
 	require.ErrorContains(t, err, "independent administrator access")
 	require.Equal(t, "new-password", fixture.password)
 	require.Equal(t, 1, fixture.patchCount)
-	require.JSONEq(t, `{"username":"test_user","password":"old-password"}`, store.value(server.URL))
+	require.JSONEq(t, `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`, store.value(server.URL))
 }
 
 func TestRotateStoredAccountReportsVerificationFailureAndLeavesStoreUnchanged(t *testing.T) {
@@ -223,11 +258,11 @@ func TestRotateStoredAccountReportsVerificationFailureAndLeavesStoreUnchanged(t 
 	store.values[server.URL] = `{"username":"test_user","password":"old-password"}`
 
 	err := RotateStoredAccount(server.URL, "2", "new-password", store, false, "", time.Second)
-	require.ErrorContains(t, err, "authenticated account verification failed")
+	require.ErrorContains(t, err, "new credential verification failed")
 	require.ErrorContains(t, err, "Do not retry blindly")
 	require.ErrorContains(t, err, "independent administrator access")
 	require.Equal(t, "new-password", fixture.password)
-	require.JSONEq(t, `{"username":"test_user","password":"old-password"}`, store.value(server.URL))
+	require.JSONEq(t, `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`, store.value(server.URL))
 }
 
 func TestRotateStoredAccountReportsStoreFailureAfterBMCChange(t *testing.T) {
@@ -235,11 +270,116 @@ func TestRotateStoredAccountReportsStoreFailureAfterBMCChange(t *testing.T) {
 	store := newRotateTestStore()
 	store.values[server.URL] = `{"username":"test_user","password":"old-password"}`
 	store.writeErr = errors.New("injected store failure")
+	store.failWriteAt = 2
 
 	err := RotateStoredAccount(server.URL, "2", "new-password", store, false, "", time.Second)
-	require.ErrorContains(t, err, "bmc password changed but credential-store write failed")
+	require.ErrorContains(t, err, "credential-store finalization failed")
 	require.Equal(t, "new-password", fixture.password)
-	require.JSONEq(t, `{"username":"test_user","password":"old-password"}`, store.value(server.URL))
+	require.JSONEq(t, `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`, store.value(server.URL))
+	store.writeErr = nil
+	require.NoError(t, RecoverStoredAccountRotation(server.URL, store, false, "", time.Second))
+	require.JSONEq(t, `{"username":"test_user","password":"new-password"}`, store.value(server.URL))
+}
+
+func TestRecoverStoredAccountRotationCommitsWhenNewPasswordIsActive(t *testing.T) {
+	server, fixture := newRotateRedfishFixture(t)
+	fixture.password = "new-password"
+	store := newRotateTestStore()
+	store.values[server.URL] = `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`
+
+	require.NoError(t, RecoverStoredAccountRotation(server.URL, store, false, "", time.Second))
+	require.JSONEq(t, `{"username":"test_user","password":"new-password"}`, store.value(server.URL))
+	require.Zero(t, fixture.patchCount)
+}
+
+func TestRotateStoredAccountRefusesToReplacePendingRotation(t *testing.T) {
+	server, fixture := newRotateRedfishFixture(t)
+	store := newRotateTestStore()
+	store.values[server.URL] = `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"pending-password"}}`
+
+	err := RotateStoredAccount(server.URL, "2", "another-password", store, false, "", time.Second)
+	require.ErrorContains(t, err, "a rotation is already pending")
+	require.Zero(t, fixture.patchCount)
+	require.JSONEq(t, `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"pending-password"}}`, store.value(server.URL))
+}
+
+func TestRecoverStoredAccountRotationRetriesWhenOldPasswordIsActive(t *testing.T) {
+	server, fixture := newRotateRedfishFixture(t)
+	store := newRotateTestStore()
+	store.values[server.URL] = `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`
+
+	require.NoError(t, RecoverStoredAccountRotation(server.URL, store, false, "", time.Second))
+	require.Equal(t, "new-password", fixture.password)
+	require.JSONEq(t, `{"username":"test_user","password":"new-password"}`, store.value(server.URL))
+	require.Equal(t, 1, fixture.patchCount)
+}
+
+func TestRecoverStoredAccountRotationHandlesAppliedPatchTimeout(t *testing.T) {
+	server, fixture := newRotateRedfishFixture(t)
+	fixture.patchStatus = http.StatusInternalServerError
+	fixture.patchApplyThenFail = true
+	store := newRotateTestStore()
+	store.values[server.URL] = `{"username":"test_user","password":"old-password"}`
+
+	err := RotateStoredAccount(server.URL, "2", "new-password", store, false, "", time.Second)
+	require.ErrorContains(t, err, "BMC may still have applied the change")
+	require.Equal(t, "new-password", fixture.password)
+	require.NoError(t, RecoverStoredAccountRotation(server.URL, store, false, "", time.Second))
+	require.JSONEq(t, `{"username":"test_user","password":"new-password"}`, store.value(server.URL))
+	require.Equal(t, 1, fixture.patchCount)
+}
+
+func TestRecoverStoredAccountRotationRetainsPendingWhenNeitherPasswordWorks(t *testing.T) {
+	server, fixture := newRotateRedfishFixture(t)
+	fixture.password = "admin-reset-password"
+	store := newRotateTestStore()
+	store.values[server.URL] = `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`
+
+	err := RecoverStoredAccountRotation(server.URL, store, false, "", time.Second)
+	require.ErrorContains(t, err, "neither previous nor pending password authenticates")
+	require.JSONEq(t, `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`, store.value(server.URL))
+	require.Zero(t, fixture.patchCount)
+}
+
+func TestRecoverStoredAccountRotationDoesNotPatchAfterInconclusiveServiceRootFailure(t *testing.T) {
+	server, fixture := newRotateRedfishFixture(t)
+	fixture.accountServiceFailurePassword = "new-password"
+	fixture.accountServiceStatus = http.StatusServiceUnavailable
+	store := newRotateTestStore()
+	store.values[server.URL] = `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`
+
+	err := RecoverStoredAccountRotation(server.URL, store, false, "", time.Second)
+	require.ErrorContains(t, err, "could not determine whether pending BMC password works")
+	require.Zero(t, fixture.patchCount)
+	require.JSONEq(t, `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`, store.value(server.URL))
+}
+
+func TestRecoverStoredAccountRotationDoesNotPatchAfterLaterAccountReadUnauthorized(t *testing.T) {
+	server, fixture := newRotateRedfishFixture(t)
+	fixture.password = "new-password"
+	fixture.accountReadUnauthorizedPassword = "new-password"
+	store := newRotateTestStore()
+	store.values[server.URL] = `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`
+
+	err := RecoverStoredAccountRotation(server.URL, store, false, "", time.Second)
+	require.ErrorContains(t, err, "could not determine whether pending BMC password works")
+	require.Zero(t, fixture.patchCount)
+	require.JSONEq(t, `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`, store.value(server.URL))
+}
+
+func TestGetBMCCredentialsUsesActivePasswordForLegacyAndPendingRecords(t *testing.T) {
+	store := newRotateTestStore()
+	store.values["https://legacy.example"] = `{"username":"test_user","password":"legacy-password"}`
+	store.values["https://pending.example"] = `{"username":"test_user","password":"active-password","pending_rotation":{"account_id":"2","new_password":"proposed-password"}}`
+
+	for endpoint, wantPassword := range map[string]string{
+		"https://legacy.example":  "legacy-password",
+		"https://pending.example": "active-password",
+	} {
+		credentials, err := GetBMCCredentials(store, endpoint)
+		require.NoError(t, err)
+		require.Equal(t, wantPassword, credentials.Password)
+	}
 }
 
 func TestRotateStoredAccountReportsAmbiguousStoreWrite(t *testing.T) {
@@ -248,10 +388,11 @@ func TestRotateStoredAccountReportsAmbiguousStoreWrite(t *testing.T) {
 	store.values[server.URL] = `{"username":"test_user","password":"old-password"}`
 	store.writeErr = errors.New("response lost")
 	store.writeBeforeError = true
+	store.failWriteAt = 2
 
 	err := RotateStoredAccount(server.URL, "2", "new-password", store, false, "", time.Second)
-	require.ErrorContains(t, err, "store write may have succeeded")
-	require.ErrorContains(t, err, "Do not retry blindly")
+	require.ErrorContains(t, err, "stored state is uncertain")
+	require.ErrorContains(t, err, "Check the stored credential before attempting another rotation")
 	require.ErrorContains(t, err, "independent administrator access")
 	require.Equal(t, "new-password", fixture.password)
 	require.JSONEq(t, `{"username":"test_user","password":"new-password"}`, store.value(server.URL))
@@ -271,6 +412,7 @@ func TestRotateStoredAccountReportsOpenBaoWriteFailureAfterBMCChange(t *testing.
 	var mu sync.Mutex
 	var requests []string
 	var writtenCredential string
+	var writeCount int
 	baoServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -292,6 +434,12 @@ func TestRotateStoredAccountReportsOpenBaoWriteFailureAfterBMCChange(t *testing.
 				return
 			}
 			writtenCredential = body.Data["value"]
+			writeCount++
+			if writeCount == 1 {
+				credential = writtenCredential
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"version": 2}})
+				return
+			}
 			http.Error(w, `{"errors":["permission denied"]}`, http.StatusForbidden)
 		default:
 			http.Error(w, `{"errors":["method not allowed"]}`, http.StatusMethodNotAllowed)
@@ -306,19 +454,19 @@ func TestRotateStoredAccountReportsOpenBaoWriteFailureAfterBMCChange(t *testing.
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
 	err = RotateStoredAccount(bmcServer.URL, "2", "new-password", store, false, "", time.Second)
-	require.ErrorContains(t, err, "bmc password changed but credential-store write failed")
-	require.ErrorContains(t, err, "retained replacement password")
-	require.ErrorContains(t, err, "store write may have succeeded")
+	require.ErrorContains(t, err, "credential-store finalization failed")
+	require.ErrorContains(t, err, "stored state is uncertain")
+	require.ErrorContains(t, err, "Check the stored credential before attempting another rotation")
 	require.ErrorContains(t, err, "independent administrator access")
 	require.ErrorContains(t, err, "permission denied")
 	require.Equal(t, "new-password", fixture.password)
 	require.Equal(t, 1, fixture.patchCount)
 	storedCredential, err := store.GetSecretByID(bmcServer.URL)
 	require.NoError(t, err)
-	require.JSONEq(t, credential, storedCredential)
+	require.JSONEq(t, `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`, storedCredential)
 	mu.Lock()
 	defer mu.Unlock()
-	require.Equal(t, []string{"GET " + path, "PUT " + path, "GET " + path}, requests)
+	require.Equal(t, []string{"GET " + path, "PUT " + path, "PUT " + path, "GET " + path}, requests)
 	require.JSONEq(t, `{"username":"test_user","password":"new-password"}`, writtenCredential)
 }
 
@@ -361,7 +509,7 @@ func TestRotateStoredAccountReportsTimeoutAfterBMCChange(t *testing.T) {
 	defer fixture.mu.Unlock()
 	require.Equal(t, "new-password", fixture.password)
 	require.Equal(t, 1, fixture.patchCount)
-	require.JSONEq(t, `{"username":"test_user","password":"old-password"}`, store.value(server.URL))
+	require.JSONEq(t, `{"username":"test_user","password":"old-password","pending_rotation":{"account_id":"2","new_password":"new-password"}}`, store.value(server.URL))
 }
 
 func TestRotateStoredAccountRequiresPositiveTimeout(t *testing.T) {

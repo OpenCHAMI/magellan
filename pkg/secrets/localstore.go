@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 
 	"github.com/rs/zerolog/log"
@@ -17,6 +18,7 @@ type LocalSecretStore struct {
 	masterKey []byte
 	filename  string
 	Secrets   map[string]string `json:"secrets"`
+	saveFile  func(string, map[string]string) error
 }
 
 func NewLocalSecretStore(masterKeyHex, filename string, create bool) (*LocalSecretStore, error) {
@@ -55,6 +57,7 @@ func NewLocalSecretStore(masterKeyHex, filename string, create bool) (*LocalSecr
 		masterKey: masterKey,
 		filename:  filename,
 		Secrets:   secrets,
+		saveFile:  SaveSecrets,
 	}, nil
 }
 
@@ -90,8 +93,12 @@ func (l *LocalSecretStore) StoreSecretByID(secretID, secret string) error {
 	}
 
 	l.mu.Lock()
-	l.Secrets[secretID] = encryptedSecret
-	err = SaveSecrets(l.filename, l.Secrets)
+	updated := cloneSecrets(l.Secrets)
+	updated[secretID] = encryptedSecret
+	err = l.save(updated)
+	if err == nil {
+		l.Secrets = updated
+	}
 	l.mu.Unlock()
 	return err
 }
@@ -126,8 +133,28 @@ func (l *LocalSecretStore) RemoveSecretByID(secretID string) error {
 	if _, exists := l.Secrets[secretID]; !exists {
 		return fmt.Errorf("no secret found for %s", secretID)
 	}
-	delete(l.Secrets, secretID)
-	return SaveSecrets(l.filename, l.Secrets)
+	updated := cloneSecrets(l.Secrets)
+	delete(updated, secretID)
+	if err := l.save(updated); err != nil {
+		return err
+	}
+	l.Secrets = updated
+	return nil
+}
+
+func cloneSecrets(source map[string]string) map[string]string {
+	clone := make(map[string]string, len(source))
+	for id, value := range source {
+		clone[id] = value
+	}
+	return clone
+}
+
+func (l *LocalSecretStore) save(secrets map[string]string) error {
+	if l.saveFile != nil {
+		return l.saveFile(l.filename, secrets)
+	}
+	return SaveSecrets(l.filename, secrets)
 }
 
 // openStore tries to create or open the LocalSecretStore based on the environment
@@ -151,21 +178,37 @@ func OpenStore(filename string) (SecretStore, error) {
 
 // Saves secrets back to the JSON file
 func SaveSecrets(jsonFile string, store map[string]string) error {
-	file, err := os.OpenFile(jsonFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
+	directory := filepath.Dir(jsonFile)
+	mode := os.FileMode(0600)
+	if info, err := os.Stat(jsonFile); err == nil {
+		mode = info.Mode().Perm()
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	file, err := os.CreateTemp(directory, "."+filepath.Base(jsonFile)+".tmp-*")
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err := file.Close(); err != nil {
-			log.Warn().
-				Err(err).
-				Str("path", jsonFile).
-				Msg("could not close file")
-		}
-	}()
+	tempPath := file.Name()
+	defer func() { _ = os.Remove(tempPath) }()
+	if err := file.Chmod(mode); err != nil {
+		_ = file.Close()
+		return err
+	}
 	encoder := json.NewEncoder(file)
 	encoder.SetIndent("", "  ")
-	return encoder.Encode(store)
+	if err := encoder.Encode(store); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tempPath, jsonFile)
 }
 
 // Loads the secrets JSON file

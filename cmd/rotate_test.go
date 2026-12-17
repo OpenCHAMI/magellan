@@ -106,10 +106,25 @@ func TestResolveRotationPasswordRequiresInput(t *testing.T) {
 func TestRotateAccountCommandUsesSecretIDInsteadOfPasswordFile(t *testing.T) {
 	require.NotNil(t, rotateAccountCmd.Flags().Lookup("new-password-secret-id"))
 	require.NotNil(t, rotateAccountCmd.Flags().Lookup("new-password-secrets-file"))
-	require.NotNil(t, rotateAccountCmd.Flags().Lookup("secrets-file"))
+	require.NotNil(t, rotateAccountCmd.InheritedFlags().Lookup("file"))
 	require.Nil(t, rotateAccountCmd.Flags().Lookup("new-password-file"))
 	require.Contains(t, rotateAccountCmd.Long, "selected --secrets-backend")
 	require.Contains(t, rotateAccountCmd.Long, rotationPasswordEnv)
+}
+
+func TestRecoverRotationCommandRegistered(t *testing.T) {
+	recover, _, err := secretsCmd.Find([]string{"recover-rotation"})
+	require.NoError(t, err)
+	require.Same(t, recoverAccountRotationCmd, recover)
+	rotate, _, err := secretsCmd.Find([]string{"rotate-account"})
+	require.NoError(t, err)
+	require.Same(t, rotateAccountCmd, rotate)
+	require.Same(t, secretsCmd, recoverAccountRotationCmd.Parent())
+	require.Same(t, secretsCmd, rotateAccountCmd.Parent())
+	require.NotNil(t, recoverAccountRotationCmd.InheritedFlags().Lookup("file"))
+	require.NotNil(t, recoverAccountRotationCmd.Flags().Lookup("insecure"))
+	require.Nil(t, recoverAccountRotationCmd.Flags().Lookup("password"))
+	require.Contains(t, recoverAccountRotationCmd.Long, "If neither password works")
 }
 
 type rotateCommandFixture struct {
@@ -158,14 +173,14 @@ func TestRotateAccountCommandUsesLocalReplacementAndSelectedDestinationStore(t *
 	t.Setenv(rotationPasswordEnv, "")
 	oldBackend := secretsBackend
 	oldSourceFile, oldSourceID := rotationSecretsFile, rotationPasswordSecretID
-	oldDestinationFile := bmc.SettingsSecretsFile
+	oldDestinationFile := secretsCommandFile
 	oldCACert, oldScope := cacertPath, insecureScope
 	oldTimeout := timeout
 	oldInsecure, oldInsecureTLS, oldSettingsBackend := bmc.SettingsInsecure, bmc.SettingsInsecureTLS, bmc.SettingsSecretsBackend
 	t.Cleanup(func() {
 		secretsBackend = oldBackend
 		rotationSecretsFile, rotationPasswordSecretID = oldSourceFile, oldSourceID
-		bmc.SettingsSecretsFile = oldDestinationFile
+		secretsCommandFile = oldDestinationFile
 		cacertPath, insecureScope = oldCACert, oldScope
 		timeout = oldTimeout
 		bmc.SettingsInsecure, bmc.SettingsInsecureTLS = oldInsecure, oldInsecureTLS
@@ -197,7 +212,7 @@ func TestRotateAccountCommandUsesLocalReplacementAndSelectedDestinationStore(t *
 	secretsBackend = secrets.BackendLocal
 	rotationSecretsFile = sourcePath
 	rotationPasswordSecretID = "next"
-	bmc.SettingsSecretsFile = destinationPath
+	secretsCommandFile = destinationPath
 	bmc.SettingsInsecure, bmc.SettingsInsecureTLS = false, false
 	bmc.SettingsSecretsBackend = string(secrets.BackendLocal)
 	cacertPath = ""
