@@ -256,16 +256,18 @@ func TestInvalidSecretsBackendFromEnvironment(t *testing.T) {
 // flag: type, default, and the bare form resolving to the bmc scope.
 func TestInsecureFlagScopes(t *testing.T) {
 	commands := map[string]*cobra.Command{
-		"scan":           ScanCmd,
-		"crawl":          CrawlCmd,
-		"collect":        CollectCmd,
-		"power":          PowerCmd,
-		"serve":          ServeCmd,
-		"update":         updateCmd,
-		"settings list":  SettingsListCmd,
-		"settings get":   SettingsGetCmd,
-		"settings set":   SettingsSetCmd,
-		"settings reset": SettingsResetCmd,
+		"scan":                     ScanCmd,
+		"crawl":                    CrawlCmd,
+		"collect":                  CollectCmd,
+		"power":                    PowerCmd,
+		"serve":                    ServeCmd,
+		"update":                   updateCmd,
+		"account rotate":           rotateAccountCmd,
+		"account recover-rotation": recoverAccountRotationCmd,
+		"settings list":            SettingsListCmd,
+		"settings get":             SettingsGetCmd,
+		"settings set":             SettingsSetCmd,
+		"settings reset":           SettingsResetCmd,
 	}
 	for name, cmd := range commands {
 		f := cmd.Flags().Lookup("insecure")

@@ -103,6 +103,12 @@ func TestCredentialOverrides(t *testing.T) {
 func TestSecretsTLSFlags(t *testing.T) {
 	for _, cmd := range secretsCmd.Commands() {
 		require.NotNil(t, cmd.InheritedFlags().Lookup("cacert"), cmd.Name())
+		if cmd == rotateAccountCmd || cmd == recoverAccountRotationCmd {
+			f := cmd.Flags().Lookup("insecure")
+			require.NotNil(t, f, cmd.Name())
+			require.Equal(t, "i", f.Shorthand)
+			continue
+		}
 		f := cmd.InheritedFlags().Lookup("insecure")
 		require.NotNil(t, f, cmd.Name())
 		require.Empty(t, f.Shorthand)
