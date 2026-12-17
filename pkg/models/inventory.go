@@ -1,6 +1,7 @@
 package models
 
 type EthernetInterface struct {
+	ID          string `json:"id,omitempty"`                                       // Redfish resource ID
 	URI         string `json:"uri,omitempty" yaml:"uri,omitempty"`                 // URI of the interface
 	MAC         string `json:"mac,omitempty" yaml:"mac,omitempty"`                 // MAC address of the interface
 	IP          string `json:"ip,omitempty" yaml:"ip,omitempty"`                   // IP address of the interface

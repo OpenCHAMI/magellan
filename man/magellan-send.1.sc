@@ -25,6 +25,11 @@ magellan collect -v -F yaml | magellan send -d @inventory.yaml -f yaml https://s
 *--cacert* string
 	Set the path to CA cert file (defaults to system CAs when blank)
 
+*--export-policy* _path_
+	Apply a resource exclusion policy to SMD exports. The file extension selects
+	the format: _.json_, _.yaml_, or _.yml_. This does not modify
+	collected inventory. Without a policy, no policy-based exclusions are applied.
+
 *-d, --data* -f _format_ (_node_object_,... | @_path_)
 	Specify node data objects to send to specified host. Objects can be loaded
 	from files using the '@' symbol followed by the path to the file. The input

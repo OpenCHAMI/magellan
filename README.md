@@ -673,6 +673,27 @@ Backends are pluggable through the `secrets.SecretStore` interface. To add one:
 
 No command files change: all consumers resolve stores through `openSecretStore()`, and the flag/env wiring (`--secrets-backend`, `SECRETS_BACKEND`) is backend-agnostic.
 
+### Filtering SMD exports
+
+`magellan send --export-policy policy.yaml -d @inventory.json https://smd.example.com` applies exclusions only to the outgoing payload. The policy file extension selects the format (`.json`, `.yaml`, or `.yml`), independently of the inventory format. `collect` and `crawl` do not apply this policy. Enable a policy explicitly on installations that relied on the previous built-in GB200 skips.
+
+The policy is a list of named exclusion rules. Each rule selects `ComputerSystem` or `EthernetInterface`, names a string field in the collected payload, and matches it with a Go regular expression. Use `node_id` for system IDs and `id` for interface IDs. Rules apply to interface lists under both systems and managers. Remove a rule to disable it; no rebuild is needed.
+
+For sites that need the previous GB200 exclusions, start with this example and narrow the patterns as appropriate:
+
+```yaml
+- name: gb200-baseboard
+  resource: ComputerSystem
+  field: node_id
+  pattern: '^HGX_Baseboard'
+- name: internal-usb-interface
+  resource: EthernetInterface
+  field: id
+  pattern: '(?i)^usb'
+```
+
+The example USB rule matches any interface ID starting with `usb`; do not use it on inventory where those interfaces should be exported. Recollect inventory produced with the old skips: omitted resources cannot be recovered from an existing file, and older interface records may not include `id`. The existing usable-address check is unchanged.
+
 ### Starting the Emulator
 
 This repository includes a quick and dirty way to test `magellan` using a Redfish emulator with little to no effort to get running.

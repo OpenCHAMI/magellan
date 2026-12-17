@@ -98,6 +98,19 @@ var sendCmd = &cobra.Command{
 		// inputRaw, _ := json.MarshalIndent(inputData, "", "  ")
 		log.Debug().Int("endpoint_count", len(inputData)).Send()
 
+		if sendPolicyPath != "" {
+			rules, err := loadSendPolicy(sendPolicyPath)
+			if err != nil {
+				log.Fatal().Err(err).Msg("failed to load SMD export policy")
+			}
+			if len(rules) > 0 {
+				inputData, err = applySendPolicy(inputData, rules)
+				if err != nil {
+					log.Fatal().Err(err).Msg("failed to apply SMD export policy")
+				}
+			}
+		}
+
 		// deliver every data object; anything not delivered is counted so
 		// this command exits non-zero instead of merely logging the failure
 		sent, failed := sendDataToHosts(args, inputData, smdClient)
@@ -196,7 +209,10 @@ func dataObjectID(dataObject map[string]any) string {
 	return ""
 }
 
+var sendPolicyPath string
+
 func init() {
+	sendCmd.Flags().StringVar(&sendPolicyPath, "export-policy", "", "Path to a JSON or YAML resource exclusion policy for SMD export.")
 	sendCmd.Flags().StringArrayVarP(&sendDataArgs, "data", "d", []string{}, "Set the data to send to specified host (prepend @ for files)")
 	sendCmd.Flags().VarP(&sendInputFormat, "input-format", "f", "Set the default data input format (json|yaml) can be overridden by file extension")
 	sendCmd.Flags().BoolVar(&forceUpdate, "force-update", false, "Set flag to force update data sent to SMD")
