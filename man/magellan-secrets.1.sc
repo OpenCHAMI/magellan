@@ -182,6 +182,27 @@ The format of this command is:
 
 *retrieve* [--file _path_] _secret_id_
 
+*WARNING*: *retrieve* prints the raw stored record. While a password rotation
+is pending, the record contains both the active password and the proposed
+replacement password, so a single retrieval shows both. For example, a fake
+record with a pending rotation looks like this:
+
+```
+{
+  "username": "review-user",
+  "password": "previous-password",
+  "pending_rotation": {
+    "account_id": "2",
+    "new_password": "proposed-password"
+  }
+}
+```
+
+After the pending password is verified and the rotation is finalized, by
+*rotate-account* or *recover-rotation*, the pending record is removed and
+*retrieve* shows only the active credential. *list* prints IDs only and never
+includes either password.
+
 ## store
 
 Stores the given string value under secretID.
