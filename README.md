@@ -851,6 +851,26 @@ administrator access is required to inspect or reset the account. After a
 store-write error, inspect the stored state first; recovery is appropriate only
 if the pending record remains.
 
+> [!WARNING]
+> `secrets retrieve` prints the raw stored record. While a rotation is pending,
+> a single retrieval shows both the active and the proposed password. For
+> example, a fake record looks like this:
+>
+> ```json
+> {
+>   "username": "review-user",
+>   "password": "previous-password",
+>   "pending_rotation": {
+>     "account_id": "2",
+>     "new_password": "proposed-password"
+>   }
+> }
+> ```
+>
+> After the pending password is verified and the rotation is finalized, the
+> pending record is removed and `retrieve` shows only the active credential.
+> `secrets list` prints IDs only.
+
 Run only one rotation writer per BMC at a time. The process-local lock does not
 coordinate separate Magellan processes, including daemon requests and CLI
 invocations.

@@ -224,6 +224,13 @@ var secretsRetrieveCmd = &cobra.Command{
 	Use:   "retrieve [secretID]",
 	Args:  cobra.MinimumNArgs(1),
 	Short: "Retrieve the value of specific secret ID.",
+	Long: `Retrieve the value of specific secret ID.
+
+WARNING: retrieve prints the raw stored record. While a password rotation is
+pending, that record contains both the active password and the proposed
+replacement password, so a single retrieval shows both. After the pending
+rotation is finalized, the record contains only the active credential. Use
+'secrets list' to see IDs without values.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		var (
 			secretID    = args[0]
